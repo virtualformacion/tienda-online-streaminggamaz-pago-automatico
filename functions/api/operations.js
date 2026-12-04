@@ -1,0 +1,56 @@
+import {all,body,expire,handle,json,now,one,requireThat,run,session,statement,wompiReady} from '../../lib/core.js';
+
+export const onRequest=context=>handle(context,async(request,env,db)=>{
+  requireThat((await session(request,db))?.role==='admin','Sin autorización',403);
+  await expire(db);
+  if(request.method==='GET'){
+    const offset=Math.max(0,Math.min(100000,Number.parseInt(new URL(request.url).searchParams.get('offset'),10)||0));
+    const type=new URL(request.url).searchParams.get('type');
+    const filter=type==='topups'?'AND o.product_id IS NULL':type==='purchases'?'AND o.product_id IS NOT NULL':'';
+    const [settings,orders,totals,balances]=await Promise.all([
+      one(db,'SELECT * FROM settings WHERE id=1'),
+      all(db,`SELECT o.id,o.name,o.state,o.cop,o.currency,o.unit_amount,o.quantity,o.method,o.created,o.product_id,c.name AS buyer,
+        (SELECT group_concat(r.tx||' · '||r.status||' · '||r.gross||' '||r.currency,' | ') FROM receipts r WHERE r.order_id=o.id) AS receipts
+        FROM orders o JOIN customers c ON c.id=o.customer_id WHERE coalesce(o.paid_at,o.created)>unixepoch()-35*86400 ${filter}
+        ORDER BY o.created DESC,o.id LIMIT 30 OFFSET ?`,offset),
+      one(db,`SELECT count(*) AS quantity,coalesce(sum(cop),0) AS sales FROM orders WHERE state='paid' AND product_id IS NOT NULL`),
+      one(db,'SELECT coalesce(sum(balance),0) AS cop FROM customers')
+    ]);
+    return json({settings,orders,totals,balances,wompiReady:Boolean(wompiReady(env))});
+  }
+  const input=await body(request);
+  if(input.action==='settings'){
+    const rate=Number(input.rate), date=Date.parse(input.rateDate+'T12:00:00-05:00')/1000;
+    const source=String(input.rateSource||'').trim();
+    requireThat(!rate||(Number.isFinite(rate)&&Math.abs(rate*100-Math.round(rate*100))<0.000001&&rate>=100&&rate<=100000&&/^https:\/\/[^\s]{1,400}$/.test(source)
+      && Number.isSafeInteger(date)&&date<=now()+43200&&date>=now()-7*86400),'Ingresa una tasa COP por USD, fecha reciente y enlace HTTPS verificable');
+    requireThat(!input.wompi||wompiReady(env),'Configura Wompi antes de activarlo',409);
+    requireThat(!input.sales||/^[a-f0-9]{64}$/i.test(env.INVENTORY_KEY||''),'Configura el cifrado antes de activar las ventas',409);
+    await db.batch([
+      statement(db,'UPDATE settings SET rate=?,rate_source=?,rate_at=?,wompi=?,sales=? WHERE id=1',rate||null,rate?source:null,rate?Math.min(date,now()):null,Number(input.wompi===true),Number(input.sales===true)),
+      statement(db,"INSERT INTO audit(action,subject) VALUES('settings.update','store')")
+    ]);
+  }else if(input.action==='adjust'){
+    requireThat(Number.isSafeInteger(input.amount)&&input.amount!==0&&Math.abs(input.amount)<=1000000000&&
+      typeof input.reference==='string'&&/^[\w -]{4,100}$/.test(input.reference),'Ajuste inválido');
+    try{
+      const [result]=await db.batch([
+        statement(db,'INSERT INTO adjustments SELECT ?,id,? FROM customers WHERE id=? AND deleted=0',input.reference,input.amount,input.id),
+        statement(db,"INSERT INTO audit(action,subject) SELECT 'balance.adjust',? WHERE changes()=1",input.id)
+      ]);
+      requireThat(result.meta.changes,'Cliente no encontrado',404);
+    }catch{requireThat(false,'No se aplicó el ajuste. Comprueba el saldo y la referencia.',409)}
+  }else if(input.action==='refund'){
+    requireThat(typeof input.reference==='string'&&/^[\w -]{4,100}$/.test(input.reference)&&input.confirmed===true,'Confirma e indica la referencia de la devolución');
+    try{
+      const [result]=await db.batch([
+        statement(db,`INSERT INTO refunds(order_id,reference) SELECT id,? FROM orders WHERE id=? AND (
+          state='paid' OR (state='review' AND EXISTS(SELECT 1 FROM receipts WHERE order_id=orders.id AND status IN ('APPROVED','VOIDED')))
+        )`,input.reference,input.id),
+        statement(db,"INSERT INTO audit(action,subject) SELECT 'refund.record',? WHERE changes()=1",input.id)
+      ]);
+      requireThat(result.meta.changes,'Pedido no reembolsable',409);
+    }catch{requireThat(false,'No se registró la devolución. Revisa el saldo o una referencia duplicada.',409)}
+  }else requireThat(false,'Acción inválida');
+  return json({ok:true});
+});

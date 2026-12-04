@@ -1,0 +1,8 @@
+INSERT OR IGNORE INTO products(id,name,category,kind,price_cop,days,image,description,active) VALUES('0','Netflix (Cuenta completa)','Streaming','full','0','30','netflix.jpg','','1');
+INSERT OR IGNORE INTO products(id,name,category,kind,price_cop,days,image,description,active) VALUES('1','Netflix (1 Perfil) 1 Dispositivo','Streaming','profile','0','30','netflixp.jpg','','1');
+INSERT OR IGNORE INTO products(id,name,category,kind,price_cop,days,image,description,active) VALUES('2','Disney+ (Cuenta completa)','Streaming','full','0','30','disney.jpg','','1');
+INSERT OR IGNORE INTO products(id,name,category,kind,price_cop,days,image,description,active) VALUES('3','Disney+ Plus (1 Perfil) 1 Dispositivo','Streaming','profile','0','30','disneyp.jpg','','1');
+INSERT OR IGNORE INTO products(id,name,category,kind,price_cop,days,image,description,active) VALUES('4','Prime Video (Cuenta completa)','Streaming','full','0','30','prime.jpg','','1');
+INSERT OR IGNORE INTO products(id,name,category,kind,price_cop,days,image,description,active) VALUES('5','Prime Video (1 Perfil) 1 Dispositivo','Streaming','profile','0','30','primep.jpg','','1');
+INSERT OR IGNORE INTO products(id,name,category,kind,price_cop,days,image,description,active) VALUES('6','Combo  Netflix + Prime + Disney  (Perfiles)','Streaming','other','0','30','combo3.jpg','','1');
+INSERT OR IGNORE INTO products(id,name,category,kind,price_cop,days,image,description,active) VALUES('7','Giftcard Netflix USA $15','Streaming','other','0','30','giftusa.jpg','','1');

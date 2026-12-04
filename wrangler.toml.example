@@ -1,0 +1,9 @@
+name = "streaming-gamaz"
+compatibility_date = "2026-12-04"
+pages_build_output_dir = "./public"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "streaming-gamaz"
+database_id = "REEMPLAZAR_UUID_D1"
+migrations_dir = "migrations"

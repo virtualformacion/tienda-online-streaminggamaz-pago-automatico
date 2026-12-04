@@ -1,0 +1,103 @@
+import {all,body,countryOf,digest,expire,handle,json,now,one,requireThat,run,session,usdCents,validRate,vault,wompiReady} from '../../lib/core.js';
+
+async function checkout(request,env,db,customer,input){
+  const country=countryOf(request);
+  requireThat(country,'No se pudo identificar tu país',409);
+  const settings=await one(db,'SELECT * FROM settings WHERE id=1');
+  requireThat(settings.sales&&/^[a-f0-9]{64}$/i.test(env.INVENTORY_KEY||''),'Compras y recargas desactivadas',409);
+  const currency=country==='CO'?'COP':'USD';
+  requireThat(currency==='COP'||validRate(settings),'Tasa USD pendiente de actualización',409);
+  const {method,productId,requestId}=input;
+  requireThat(/^[a-f0-9]{32}$/.test(requestId||''),'Referencia de solicitud inválida');
+  requireThat(method==='balance'||(method==='wompi'&&currency==='COP'&&settings.wompi&&wompiReady(env)),'Método no disponible');
+  const found=await one(db,'SELECT * FROM orders WHERE id=?',requestId);
+  if(found){
+    requireThat(found.customer_id===customer.customer_id && found.method===method && found.product_id===(productId||null),'Referencia en uso',409);
+    return paymentLink(request,env,found);
+  }
+  const product=productId ? await one(db,'SELECT * FROM products WHERE id=? AND active=1 AND approved=1',productId):null;
+  requireThat(!productId||product,'Servicio no disponible',404);
+  requireThat(product||method!=='balance','Selecciona un servicio');
+  const quantity=product?input.quantity:1;
+  const copUnit=product?Math.round(product.price_cop*(100-product.discount)/100):input.amount;
+  const cop=copUnit*quantity;
+  requireThat(Number.isSafeInteger(quantity)&&quantity>0&&Number.isSafeInteger(copUnit)&&copUnit>0&&Number.isSafeInteger(cop)&&cop<=1000000000,'Cantidad o importe inválido');
+  const unitAmount=currency==='COP'?copUnit*100:usdCents(copUnit,settings.rate);
+  requireThat(unitAmount>=1,'Importe por debajo del mínimo de la moneda');
+  if(input.quotedTotal!==undefined) requireThat(input.currency===currency&&input.quotedTotal===quantity*unitAmount,'El precio o la región cambió. Actualiza la página antes de continuar.',409);
+  if(method==='wompi') requireThat(cop>=2000,'Importe mínimo de la tienda para Wompi: 2.000 COP');
+  await expire(db);
+  try{
+    await run(db,`INSERT INTO orders(id,customer_id,product_id,name,quantity,unit_amount,cop,currency,rate,rate_source,rate_at,days,warranty,delivery,method,deadline)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,requestId,customer.customer_id,product?.id??null,product?.name??'Recarga de saldo',quantity,unitAmount,cop,currency,
+      validRate(settings)?settings.rate:null,validRate(settings)?settings.rate_source:null,validRate(settings)?settings.rate_at:null,product?.days??0,product?.warranty??'',product?.delivery??'',method,now()+1800);
+  }catch(error){
+    if(String(error).includes('too many pending')) requireThat(false,'Tienes cinco pedidos pendientes. Revisa tu historial antes de crear otro.',409);
+    if(String(error).includes('insufficient stock')||String(error).includes('account conflict')) requireThat(false,'Existencias insuficientes',409);
+    if(String(error).includes('insufficient balance')) requireThat(false,'Saldo insuficiente',409);
+    const simultaneous=await one(db,'SELECT * FROM orders WHERE id=? AND customer_id=? AND method=? AND product_id IS ?',requestId,customer.customer_id,method,productId||null);
+    if(simultaneous) return paymentLink(request,env,simultaneous);
+    throw error;
+  }
+  return paymentLink(request,env,await one(db,'SELECT * FROM orders WHERE id=?',requestId));
+}
+
+async function paymentLink(request,env,order){
+  const result={id:order.id,state:order.state};
+  if(order.method==='wompi'&&order.state==='pending'&&order.deadline>now()){
+    const amount=String(order.unit_amount*order.quantity);
+    const expiration=new Date(order.deadline*1000).toISOString();
+    const signature=await digest(order.id+amount+'COP'+expiration+env.WOMPI_INTEGRITY);
+    const fields=new URLSearchParams({'public-key':env.WOMPI_PUBLIC_KEY,currency:'COP','amount-in-cents':amount,reference:order.id,
+      'signature:integrity':signature,'expiration-time':expiration,'redirect-url':new URL('/cliente.html#compras',request.url).href});
+    result.redirect='https://checkout.wompi.co/p/?'+fields;
+  }
+  return json(result);
+}
+
+async function delivery(db,env,customer,id){
+  const order=await one(db,`SELECT * FROM orders WHERE id=? AND customer_id=? AND state='paid'
+    AND paid_at>unixepoch()-35*86400`,id,customer.customer_id);
+  requireThat(order,'Compra no disponible',404);
+  const rows=await all(db,`SELECT i.id,i.expires_at,a.id AS account_id,a.encrypted_credentials,p.name AS product,
+    pr.id AS profile_id,pr.name AS profile_name,pr.encrypted_pin
+    FROM inventory i JOIN accounts a ON a.id=i.account_id JOIN products p ON p.id=i.product_id
+    LEFT JOIN profiles pr ON pr.account_id=i.account_id AND (i.profile_id IS NULL OR pr.id=i.profile_id)
+    WHERE i.order_id=? AND i.state='sold' AND i.expires_at>datetime('now')
+    ORDER BY i.id,pr.name`,id);
+  const grouped=new Map();
+  for(const row of rows){
+    if(!grouped.has(row.id)) grouped.set(row.id,{row,profiles:[]});
+    if(row.profile_id) grouped.get(row.id).profiles.push(row);
+  }
+  const delivered=await Promise.all([...grouped.values()].map(async ({row,profiles})=>{
+    const data=await vault(env,'decrypt',row.encrypted_credentials,row.account_id);
+    return {product:row.product,...data,expires:row.expires_at,profiles:await Promise.all(profiles.map(async p=>({
+      name:p.profile_name,pin:p.encrypted_pin ? await vault(env,'decrypt',p.encrypted_pin,p.profile_id) : ''
+    })))};
+  }));
+  return json({name:order.name,warranty:order.warranty,message:order.delivery,items:delivered});
+}
+
+export const onRequest = context => handle(context, async (request,env,db)=>{
+  const customer=await session(request,db);
+  requireThat(customer?.role==='customer','Inicia sesión como cliente',401);
+  if(request.method==='GET'){
+    await expire(db);
+    const query=new URL(request.url).searchParams;
+    if(query.has('delivery')) return delivery(db,env,customer,query.get('delivery'));
+    const offset=Math.max(0,Math.min(100000,Number.parseInt(query.get('offset'),10)||0));
+    const filter=query.get('type')==='topups'?'AND product_id IS NULL':query.get('type')==='purchases'?'AND product_id IS NOT NULL':'';
+    const orders=await all(db,`SELECT id,name,quantity,currency,state,created,paid_at,deadline,method,unit_amount,product_id
+      FROM orders WHERE customer_id=? ${filter} AND COALESCE(paid_at,created)>unixepoch()-35*86400 ORDER BY created DESC,id LIMIT 30 OFFSET ?`,customer.customer_id,offset);
+    return json({balance:customer.balance,orders});
+  }
+  const input=await body(request);
+  if(input.action==='resume'){
+    const order=await one(db,'SELECT * FROM orders WHERE id=? AND customer_id=?',input.id,customer.customer_id);
+    requireThat(order,'Pedido no encontrado',404);
+    return paymentLink(request,env,order);
+  }
+  requireThat(input.action==='checkout','Acción desconocida');
+  return checkout(request,env,db,customer,input);
+});

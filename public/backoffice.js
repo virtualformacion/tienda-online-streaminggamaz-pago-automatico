@@ -1,0 +1,171 @@
+import {$,api,button,dashboard,date,field,form,money,node,pager,stateNames} from './ui.js';
+
+async function customers(root,offset=0){
+  const result=await api('customers?offset='+offset);
+  root.replaceChildren();
+  const create=form(root,'Crear cliente',async values=>{
+    await api('customers',{action:'create',...values});
+    await customers(root);
+  });
+  for(const [key,label,type] of [['name','Nombre','text'],['email','Correo','email'],['phone','Teléfono con prefijo','tel']]){
+    field(create.element,key,label,{type});
+  }
+  field(create.element,'password','Contraseña inicial',{type:'password',minLength:12,maxLength:128,autocomplete:'new-password'});
+  create.finish();
+  for(const customer of result.customers){
+    const row=node('section');
+    row.append(node('h3',customer.name),node('p',(customer.blocked?'Bloqueado':'Activo')+' · '+money(customer.balance*100,'COP')));
+    const edit=form(row,'Guardar datos',async values=>{
+      await api('customers',{action:'edit',id:customer.id,...values});await customers(root,offset);
+    });
+    for(const [key,label,type] of [['name','Nombre','text'],['email','Correo','email'],['phone','Teléfono con prefijo','tel']]){
+      field(edit.element,key,label,{value:customer[key],type});
+    }
+    edit.finish();
+    const reset=form(row,'Restablecer contraseña',async values=>{
+      if(!confirm('¿Restablecer la contraseña y cerrar las sesiones de este cliente?')) return;
+      await api('customers',{action:'reset',id:customer.id,...values});
+      await customers(root,offset);
+    });
+    field(reset.element,'password','Nueva contraseña',{type:'password',minLength:12,maxLength:128,autocomplete:'new-password'});
+    reset.finish();
+    const adjustment=form(row,'Registrar ajuste de saldo',async values=>{
+      if(!confirm('¿Aplicar este ajuste al saldo del cliente?')) return;
+      await api('operations',{action:'adjust',id:customer.id,amount:Number(values.amount),reference:values.reference});
+      await customers(root,offset);
+    });
+    field(adjustment.element,'amount','Ajuste en COP (negativo para descontar)',{type:'number',step:1});
+    field(adjustment.element,'reference','Referencia única del ajuste',{minLength:4,maxLength:100});
+    adjustment.finish();
+    row.append(button(customer.blocked?'Desbloquear':'Bloquear',async()=>{
+      await api('customers',{action:customer.blocked?'unblock':'block',id:customer.id});
+      await customers(root,offset);
+    }),button('Eliminar cliente',async()=>{
+      if(!confirm('¿Eliminar los datos de la cuenta? Verifica antes el saldo, los servicios vigentes y los pedidos abiertos.')) return;
+      await api('customers',{action:'delete',id:customer.id,confirmed:true});await customers(root,offset);
+    }));
+    root.append(row);
+  }
+  pager(root,offset,result.customers.length,next=>customers(root,next));
+}
+
+function inventoryForm(root,products,save,prior=null,record=null){
+  const {element,finish}=form(root,prior?'Guardar inventario':'Agregar inventario',async(values)=>{
+    const profiles=(values.profiles||'').split('\n').filter(line=>line.trim()).map(line=>{
+      const [name,...pin]=line.split('|');
+      return {name,pin:pin.join('|').trim()};
+    });
+    await save({
+      action:prior?'edit':'add',id:prior?.id,productId:values.productId,service:values.service,
+      email:values.email,password:values.password,code:values.code,profiles,authorized:values.authorized==='on'
+    });
+  });
+  if(!prior) field(element,'productId','Servicio',{choices:products.map(p=>[p.id,p.name])});
+  field(element,'service','Identificador de plataforma (por ejemplo, netflix)',{value:record?.service,maxLength:80});
+  field(element,'email','Correo',{type:'email',required:false,value:record?.email});
+  field(element,'password','Contraseña de la cuenta',{type:'password',required:false,value:record?.password,autocomplete:'off'});
+  field(element,'code','Código de producto',{required:false,value:record?.code,autocomplete:'off'});
+  field(element,'profiles','Perfiles, uno por línea. Nombre | PIN',{multiline:true,required:false,value:record?.profiles.map(p=>p.name+' | '+p.pin).join('\n')});
+  field(element,'authorized','Confirmo que puedo comercializar este servicio',{type:'checkbox'});
+  finish();
+}
+async function inventory(root,offset=0){
+  const result=await api('inventory?offset='+offset);
+  root.replaceChildren();
+  const add=node('details');
+  add.append(node('summary','Agregar inventario'));
+  if(result.products.length) inventoryForm(add,result.products,async values=>{await api('inventory',values);await inventory(root,offset)});
+  root.append(add);
+  const counts=node('details');
+  counts.append(node('summary','Existencias por servicio'));
+  for(const product of result.products){
+    const count=state=>result.counts.find(x=>x.product_id===product.id&&x.state===state)?.quantity||0;
+    counts.append(node('p',product.name+' · '+count('available')+' disponibles · '+count('reserved')+' reservados · '+count('sold')+' vendidos'));
+  }
+  root.append(counts);
+  for(const item of result.inventory){
+    const row=node('section');
+    const items=[item.profile,{available:'Disponible',reserved:'Reservado',sold:'Vendido'}[item.state],item.buyer,item.order_id,item.sold_at,item.expires_at];
+    row.append(node('h3',item.product),node('p',items.filter(Boolean).join(' · ')));
+    if(item.state==='available'){
+      const details=node('div');
+      row.append(button('Editar',async()=>{
+        const record=await api('inventory?id='+encodeURIComponent(item.id));
+        details.replaceChildren();
+        inventoryForm(details,result.products,async values=>{await api('inventory',values);await inventory(root,offset)},item,record);
+      }),button('Retirar',async()=>{
+        if(!confirm('¿Retirar este registro disponible?'))return;
+        await api('inventory',{action:'delete',id:item.id});await inventory(root,offset);
+      }),details);
+    }
+    root.append(row);
+  }
+  pager(root,offset,result.inventory.length,next=>inventory(root,next));
+}
+async function orderList(root,kind,offset=0){
+  const data=await api('operations?offset='+offset+'&type='+kind);
+  root.replaceChildren();
+  if(kind==='topups') root.append(node('p','Saldo total · '+money(data.balances.cop*100,'COP')));
+  if(!data.orders.length) root.append(node('p','No hay movimientos en este período.'));
+  for(const order of data.orders){
+    const row=node('section');
+    row.append(node('h3',order.name),node('p',[order.buyer,date(order.created),stateNames[order.state],money(order.unit_amount*order.quantity,order.currency)].join(' · ')),
+      node('small','Referencia '+order.id),node('p',order.receipts||''));
+    if(['paid','review'].includes(order.state)){
+      const panel=node('details');
+      panel.append(node('summary','Registrar devolución'));
+      const {element,finish}=form(panel,'Registrar devolución',async values=>{
+        await api('operations',{action:'refund',id:order.id,reference:values.reference,confirmed:values.confirmed==='on'});
+        await orderList(root,kind,offset);
+      });
+      field(element,'reference','Referencia única');
+      field(element,'confirmed',order.method==='balance'?'Confirmo la devolución al saldo':'Confirmo que la devolución ya se procesó en el proveedor',{type:'checkbox'});
+      finish();
+      row.append(panel);
+    }
+    root.append(row);
+  }
+  pager(root,offset,data.orders.length,next=>orderList(root,kind,next));
+}
+function binancePayments(root){
+  const payments=node('div');
+  root.append(node('p','Consulta de pagos Binance Pay recibidos en el UID configurado. Período: últimos siete días.'),
+    button('Consultar Binance Pay',async()=>{
+      const result=await api('binance-history',{});
+      payments.replaceChildren();
+      if(!result.payments.length) payments.append(node('p','No se encontraron pagos recibidos con el UID configurado.'));
+      for(const payment of result.payments){
+        payments.append(node('p',[date(payment.time/1000),payment.amount+' '+payment.currency,payment.id].join(' · ')));
+      }
+      if(result.scanned===100) payments.append(node('small','Binance devolvió el máximo de 100 registros para esta consulta.'));
+    }),payments);
+}
+async function settings(root){
+  const {settings,wompiReady}=await api('operations');
+  root.replaceChildren();
+  const {element,finish}=form(root,'Guardar configuración',async values=>{
+    await api('operations',{action:'settings',rate:values.rate,rateSource:values.rateSource,rateDate:values.rateDate,
+      sales:values.sales==='on',wompi:values.wompi==='on'});
+    $('status').textContent='Configuración guardada';
+  });
+  field(element,'rate','Tasa COP por USD',{type:'number',min:100,max:100000,step:0.01,value:settings.rate??'',required:false});
+  field(element,'rateSource','Enlace de la fuente',{type:'url',value:settings.rate_source??'',required:false});
+  field(element,'rateDate','Fecha de la tasa',{type:'date',value:settings.rate_at?new Date(settings.rate_at*1000).toISOString().slice(0,10):'',required:false});
+  field(element,'sales','Habilitar compras y recargas',{type:'checkbox',value:settings.sales});
+  field(element,'wompi','Habilitar Wompi',{type:'checkbox',value:settings.wompi}).disabled=!wompiReady;
+  if(!wompiReady) element.append(node('p','Wompi requiere las variables de configuración.'));
+  finish();
+  binancePayments(root);
+}
+dashboard('admin',{
+  'Resumen de ventas':async root=>{
+    const data=await api('operations');
+    root.append(node('p',data.totals.quantity+' pedidos pagados · '+money(data.totals.sales*100,'COP')));
+  },
+  'Administrar clientes':customers,
+  'Inventario':inventory,
+  'Historial de ventas':root=>orderList(root,'purchases'),
+  'Saldos y recargas':root=>orderList(root,'topups'),
+  'Métodos de pago':settings,
+  'Configuración':settings
+});

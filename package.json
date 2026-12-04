@@ -1,0 +1,12 @@
+{
+  "name": "streaming-gamaz",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.js && node tests/run-python.js",
+    "preparar:cloudflare": "node scripts/prepare-cloudflare.js"
+  }
+}

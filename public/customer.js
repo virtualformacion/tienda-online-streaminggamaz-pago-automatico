@@ -1,0 +1,71 @@
+import {$,api,button,dashboard,date,field,form,money,node,pager,paymentForm,stateNames} from './ui.js';
+
+const prefixGroups={'57':'Colombia','51':'Perú','1':'EE. UU., Canadá y Caribe','34':'España','52':'México','54':'Argentina','55':'Brasil','56':'Chile','58':'Venezuela','593':'Ecuador','591':'Bolivia','595':'Paraguay','598':'Uruguay','507':'Panamá','506':'Costa Rica','502':'Guatemala','503':'El Salvador','504':'Honduras','505':'Nicaragua','53':'Cuba','44':'Reino Unido','33':'Francia','49':'Alemania','39':'Italia','351':'Portugal','61':'Australia','91':'India','81':'Japón','82':'Corea del Sur','86':'China'};
+for(const code of ['57',...Object.keys(prefixGroups).filter(x=>x!=='57'),'other']){
+  const option=node('option',code==='other'?'Otro prefijo':prefixGroups[code]+' +'+code);
+  option.value=code;
+  $('prefix').append(option);
+}
+const extra=field($('register'),'customPrefix','Prefijo internacional',{required:false});
+extra.parentElement.hidden=true;
+$('prefix').onchange=()=>{
+  extra.required=$('prefix').value==='other';
+  extra.parentElement.hidden=!extra.required;
+};
+async function orders(root,topups,offset=0){
+  const result=await api('store?offset='+offset+'&type='+(topups?'topups':'purchases'));
+  root.replaceChildren();
+  if(!result.orders.length) root.append(node('p',topups?'Aún no tienes recargas.':'Aún no tienes compras.'));
+  for(const order of result.orders){
+    const row=node('section');
+    row.append(node('h3',order.name),node('p',stateNames[order.state]+' · '+date(order.created)+' · '+money(order.unit_amount*order.quantity,order.currency)),node('small','Referencia '+order.id));
+    if(order.state==='pending'&&order.method==='wompi') row.append(button('Continuar pago',async()=>{
+      const result=await api('store',{action:'resume',id:order.id});
+      if(result.redirect) location.assign(result.redirect);
+      else await orders(root,topups,offset);
+    }));
+    if(!topups&&order.state==='paid'){
+      const details=node('div');
+      row.append(button('Ver entrega',async()=>{
+        const result=await api('store?delivery='+order.id);
+        const lines=[result.message];
+        for(const item of result.items){
+          lines.push(item.product,item.email?'Correo: '+item.email:'',item.password?'Contraseña: '+item.password:'',
+            item.code?'Código del producto: '+item.code:'',...item.profiles.map(p=>'Perfil '+p.name+(p.pin?' · PIN '+p.pin:'')),
+            'Vence '+item.expires+' UTC');
+        }
+        if(!result.items.length) lines.push('La vigencia de la entrega terminó.');
+        lines.push(result.warranty);
+        const text=lines.filter(Boolean).join('\n');
+        details.replaceChildren(node('pre',text),button('Copiar entrega',()=>navigator.clipboard.writeText(text)));
+      }),details);
+    }
+    root.append(row);
+  }
+  pager(root,offset,result.orders.length,next=>orders(root,topups,next));
+}
+const views={
+  'Mis compras':root=>orders(root,false),
+  'Mi saldo':async root=>{
+    const [store,region]=await Promise.all([api('store'),api('region')]);
+    root.append(node('p',region.currency==='USD'&&region.rate?money(Math.round(store.balance*10000/Math.round(region.rate*100)),'USD'):money(store.balance*100,'COP')));
+  },
+  'Recargar saldo':async root=>paymentForm(root,await api('region')),
+  'Mis recargas':root=>orders(root,true),
+  'Mi perfil':async root=>{
+    const account=await api('auth');
+    root.append(node('p',account.name),node('p',account.email),node('p',account.phone));
+    const {element,finish}=form(root,'Cambiar contraseña',async values=>{
+      await api('customers',{action:'password',...values});
+      location.reload();
+    });
+    field(element,'current','Contraseña actual',{type:'password',autocomplete:'current-password'});
+    field(element,'password','Nueva contraseña',{type:'password',minLength:12,maxLength:128,autocomplete:'new-password'});
+    finish();
+  }
+};
+dashboard('customer',views,data=>{
+  const code=$('prefix').value==='other'?data.customPrefix.replace(/^\+/,''):$('prefix').value;
+  if(!/^[1-9]\d{0,2}$/.test(code)) throw Error('Prefijo internacional inválido');
+  return {...data,phone:'+'+code+data.phone};
+});
