@@ -7,6 +7,19 @@ export const onRequest=context=>handle(context,async(request,env,db)=>{
   requireThat((await session(request,db,'admin'))?.role==='admin','Sin autorización',403);
   await expire(db);
   if(request.method==='GET'){
+    const orderId=new URL(request.url).searchParams.get('sale');
+    if(orderId){
+      const sale=await one(db,`SELECT o.paid_at,o.state,c.email,c.phone
+        FROM orders o JOIN customers c ON c.id=o.customer_id
+        WHERE o.id=? AND o.product_id IS NOT NULL AND coalesce(o.paid_at,o.created)>unixepoch()-35*86400`,orderId);
+      requireThat(sale,'Venta no encontrada',404);
+      const items=await all(db,`SELECT p.name,pr.name AS profile,unixepoch(i.expires_at) AS expires_at,
+        (i.state='sold' AND i.expires_at>datetime('now') AND ?='paid') AS active
+        FROM inventory i JOIN products p ON p.id=i.product_id
+        LEFT JOIN profiles pr ON pr.id=i.profile_id
+        WHERE i.order_id=? AND i.sold_at IS NOT NULL ORDER BY i.id`,sale.state,orderId);
+      return json({sale,items});
+    }
     const offset=Math.max(0,Math.min(100000,Number.parseInt(new URL(request.url).searchParams.get('offset'),10)||0));
     const type=new URL(request.url).searchParams.get('type');
     const filter=type==='topups'?'AND o.product_id IS NULL':type==='purchases'?'AND o.product_id IS NOT NULL':'';
