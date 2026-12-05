@@ -63,27 +63,57 @@ async function orders(root,topups,offset=0){
   }
   pager(root,offset,result.orders.length,next=>orders(root,topups,next));
 }
+async function formattedBalance(){
+  const [store,region]=await Promise.all([api('store'),api('region')]);
+  return region.currency==='USD'&&region.rate
+    ?money(Math.round(store.balance*10000/Math.round(region.rate*100)),'USD')
+    :money(store.balance*100,'COP');
+}
+async function refreshHeaderBalance(){
+  if($('private').hidden) return;
+  try{
+    const balance=await formattedBalance();
+    if(!$('private').hidden) $('balance-amount').textContent='Saldo disponible: '+balance;
+  }catch{
+    $('balance-amount').textContent='Saldo no disponible';
+  }
+}
+const privatePanel=$('private');
+function updateHeaderVisibility(){
+  $('account-balance').hidden=privatePanel.hidden;
+  $('balance-amount').textContent='Consultando saldo…';
+}
+new MutationObserver(updateHeaderVisibility).observe(privatePanel,{attributes:true,attributeFilter:['hidden']});
+window.addEventListener('focus',refreshHeaderBalance);
+window.addEventListener('pageshow',event=>{if(event.persisted) void refreshHeaderBalance()});
+
 const views={
   'Comprar servicios':async root=>{
     const [region,products]=await Promise.all([api('region'),api('catalog')]);
-    const available=products.filter(product=>product.approved&&product.stock>0&&product.price>0);
+    const available=products.filter(product=>product.approved&&(product.stock>0||product.reserved>0)&&product.price>0);
     if(!available.length){root.append(node('p','Por ahora no hay servicios disponibles.'));return}
-    const selected=available.find(p=>p.id===desiredProduct);
+    const selected=available.find(p=>p.id===desiredProduct&&p.stock>0);
     const checkout=node('div');
     for(const product of available){
-      root.append(button(product.name,async()=>{
+      const entry=node('article');
+      entry.append(node('h3',product.name),node('p',product.stock+' disponibles'+(product.reserved?' · '+product.reserved+' en espera de pago':'')));
+      const buy=button('Comprar',async()=>{
         checkout.replaceChildren(node('h3',product.name));
         await paymentForm(checkout,region,product);
         checkout.scrollIntoView({block:'nearest'});
-      }));
+      });
+      buy.disabled=!product.stock;
+      entry.append(buy);
+      root.append(entry);
     }
     root.append(checkout);
     if(selected) await paymentForm(checkout,region,selected);
   },
   'Mis compras':root=>orders(root,false),
   'Mi saldo':async root=>{
-    const [store,region]=await Promise.all([api('store'),api('region')]);
-    root.append(node('p',region.currency==='USD'&&region.rate?money(Math.round(store.balance*10000/Math.round(region.rate*100)),'USD'):money(store.balance*100,'COP')));
+    const balance=await formattedBalance();
+    if(!privatePanel.hidden) $('balance-amount').textContent='Saldo disponible: '+balance;
+    root.append(node('p',balance));
   },
   'Recargar saldo':async root=>paymentForm(root,await api('region')),
   'Mis recargas':root=>orders(root,true),
@@ -99,7 +129,11 @@ const views={
     finish();
   }
 };
-dashboard('customer',views,data=>{
+const accountViews=Object.fromEntries(Object.entries(views).map(([name,render])=>[name,root=>{
+  if(name==='Mi saldo') return render(root);
+  return Promise.all([render(root),refreshHeaderBalance()]);
+}]));
+dashboard('customer',accountViews,data=>{
   const code=$('prefix').value==='other'?data.customPrefix.replace(/^\+/,''):$('prefix').value;
   if(!/^[1-9]\d{0,2}$/.test(code)) throw Error('Prefijo internacional inválido');
   return {...data,phone:'+'+code+data.phone};
