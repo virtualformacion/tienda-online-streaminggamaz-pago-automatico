@@ -29,9 +29,39 @@ export const onRequest=context=>handle(context,async(request,env,db)=>{
     requireThat(result.meta.changes,'Tu sesión cambió. Vuelve a iniciar sesión.',409);
     return json({ok:true});
   }
+  const query=new URL(request.url).searchParams;
+  const historyRequest=input?.action==='history';
+  const offset=Math.max(0,Math.min(100000,Number.parseInt(historyRequest?input.offset:query.get('offset'),10)||0));
+  const customerId=historyRequest?input.id:query.get('id');
+  if(historyRequest||(request.method==='GET'&&customerId)){
+    requireThat(typeof customerId==='string'&&customerId.length>0,'Identificador de cliente inválido');
+    requireThat(await one(db,'SELECT 1 FROM customers WHERE id=? AND deleted=0',customerId),'Cliente no encontrado',404);
+    const [orders,services]=await Promise.all([
+      all(db,`SELECT id,name,quantity,state,currency,unit_amount,created,paid_at FROM orders
+        WHERE customer_id=? AND product_id IS NOT NULL AND coalesce(paid_at,created)>unixepoch()-35*86400
+        ORDER BY coalesce(paid_at,created) DESC,id LIMIT 30 OFFSET ?`,customerId,offset),
+      all(db,`SELECT o.id AS order_id,p.name AS product,pr.name AS profile,i.sold_at,i.expires_at
+        FROM inventory i JOIN orders o ON o.id=i.order_id JOIN products p ON p.id=i.product_id
+        LEFT JOIN profiles pr ON pr.id=i.profile_id
+        WHERE o.customer_id=? AND o.state='paid' AND i.state='sold' AND i.expires_at>datetime('now')
+        ORDER BY i.expires_at,i.id LIMIT 30 OFFSET ?`,customerId,offset)
+    ]);
+    return json({orders,services});
+  }
   if(request.method==='GET'){
-    const offset=Math.max(0,Math.min(100000,Number.parseInt(new URL(request.url).searchParams.get('offset'),10)||0));
-    return json({customers:await all(db,'SELECT id,name,email,phone,blocked,created_at,balance FROM customers WHERE deleted=0 ORDER BY created_at DESC,id LIMIT 30 OFFSET ?',offset)});
+    const search=(query.get('q')||'').trim().slice(0,120).normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
+    let filter='',values=[];
+    if(search){
+      const column=`replace(replace(replace(replace(replace(replace(replace(
+        replace(replace(replace(replace(replace(replace(replace(lower(name),'á','a'),'é','e'),'í','i'),'ó','o'),'ú','u'),'ü','u'),'ñ','n'),
+        'Á','a'),'É','e'),'Í','i'),'Ó','o'),'Ú','u'),'Ü','u'),'Ñ','n')`;
+      filter=` AND (instr(${column},?)>0 OR instr(lower(email),?)>0
+        OR (?<>'' AND instr(replace(replace(phone,'+',''),' ',''),?)>0))`;
+      const digits=/^[+\d(). -]+$/.test(search)?search.replace(/\D/g,''):'';
+      values=[search,search,digits,digits];
+    }
+    return json({customers:await all(db,`SELECT id,name,email,phone,blocked,created_at,balance FROM customers
+      WHERE deleted=0 ${filter} ORDER BY created_at DESC,id LIMIT 30 OFFSET ?`,...values,offset)});
   }
   const b=input;
   const id=b.action==='create'?crypto.randomUUID():b.id;
