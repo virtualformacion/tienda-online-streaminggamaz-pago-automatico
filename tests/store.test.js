@@ -318,3 +318,59 @@ test('cliente y administración mantienen sesiones independientes en el mismo na
   assert.equal((await call('auth?role=admin',null,cookies)).status,401);
   assert.equal((await call('auth?role=customer',null,cookies)).status,200);
 });
+
+test('el catálogo distingue reservas pendientes y recupera existencias vencidas al consultarlo',async()=>{
+  const {call,sql}=setup();
+  const admin=(await call('auth',{action:'admin',password:'demo-only-admin-password'})).cookie;
+  const customer=(await call('auth',register)).cookie;
+  await call('operations',{action:'paymentSettings',sales:true,wompi:true},admin);
+  sql.exec("UPDATE products SET price_cop=8000,approved=1 WHERE id='1'");
+  assert.equal((await call('inventory',{action:'add',productId:'1',email:'reservation@example.com',
+    password:'test-password',profiles:[{name:'Uno',pin:'1234'}],authorized:true},admin)).status,200);
+  async function counts(){
+    const {data}=await call('catalog');
+    const product=data.find(p=>p.id==='1');
+    return [product.stock,product.reserved];
+  }
+  assert.deepEqual(await counts(),[1,0]);
+  const id=requestId();
+  assert.equal((await call('store',{action:'checkout',method:'wompi',productId:'1',quantity:1,requestId:id},customer)).status,200);
+  assert.deepEqual(await counts(),[0,1]);
+  assert.equal(sql.prepare("SELECT count(*) AS n FROM inventory WHERE state='sold'").get().n,0);
+  sql.prepare('UPDATE orders SET deadline=unixepoch()-1 WHERE id=?').run(id);
+  assert.deepEqual(await counts(),[1,0]);
+  assert.equal(sql.prepare('SELECT state FROM orders WHERE id=?').get(id).state,'expired');
+});
+
+test('administración puede buscar clientes y ver compras y servicios activos sin exponer credenciales',async()=>{
+  const {call,sql}=setup();
+  const admin=(await call('auth',{action:'admin',password:'demo-only-admin-password'})).cookie;
+  const client=(await call('auth',{...register,name:'Ángela Muñoz',email:'angela@example.com',phone:'+573201001234'})).cookie;
+  for(const term of ['angela munoz','angela@example.com','320 100-1234']){
+    const result=await call('customers?q='+encodeURIComponent(term),null,admin);
+    assert.equal(result.status,200);
+    assert.equal(result.data.customers.length,1);
+  }
+  assert.equal((await call('customers?q=otro',null,admin)).data.customers.length,0);
+  const id=sql.prepare('SELECT id FROM customers').get().id;
+  await call('operations',{action:'paymentSettings',sales:true,wompi:false},admin);
+  sql.exec("UPDATE products SET price_cop=8000,approved=1 WHERE id='1'; UPDATE customers SET balance=10000");
+  const item=await call('inventory',{action:'add',productId:'1',email:'stock-admin@example.com',password:'hidden-inventory-secret',
+    profiles:[{name:'Perfil 1',pin:'1234'}],authorized:true},admin);
+  assert.equal(item.status,200);
+  const paid=await call('store',{action:'checkout',method:'balance',productId:'1',quantity:1,requestId:requestId()},client);
+  assert.equal(paid.status,200);
+  assert.equal((await call('customers?id='+id,null,client)).status,403);
+  const history=await call('customers?id='+id,null,admin);
+  assert.equal(history.data.orders[0].id,paid.data.id);
+  assert.equal(history.data.services[0].profile,'Perfil 1');
+  assert.doesNotMatch(JSON.stringify(history.data),/hidden-inventory-secret|password_hash|stock-admin@example/);
+  const salePath='operations?sale='+paid.data.id;
+  assert.equal((await call(salePath,null,client)).status,403);
+  const detail=await call(salePath,null,admin);
+  assert.equal(detail.status,200);
+  assert.equal(detail.data.sale.email,'angela@example.com');
+  assert.equal(detail.data.items[0].profile,'Perfil 1');
+  assert.equal(detail.data.items[0].active,1);
+  assert.doesNotMatch(JSON.stringify(detail.data),/hidden-inventory-secret|password_hash|stock-admin@example/);
+});
