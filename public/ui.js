@@ -38,8 +38,8 @@ export function field(form,name,label,options={}){
   if(!options.multiline&&!options.choices) input.type=options.type||'text';
   input.name=name;
   input.required=options.required??true;
-  if(options.value!==undefined) input.value=options.value;
   if(options.type==='checkbox') input.checked=Boolean(options.value);
+  else if(options.value!==undefined) input.value=options.value;
   for(const key of ['min','max','step','minLength','maxLength','autocomplete']){
     if(options[key]!==undefined) input[key]=options[key];
   }
