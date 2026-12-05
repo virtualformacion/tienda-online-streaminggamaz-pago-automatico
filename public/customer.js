@@ -1,95 +1,140 @@
-import {all,body,handle,json,one,requireThat,session,statement} from '../../lib/core.js';
-import {hash,random,eq} from './auth.js';
+import {$,api,binanceInstructions,button,dashboard,date,field,form,money,node,pager,paymentForm,stateNames} from './ui.js';
 
-function details(input){
-  const name=String(input.name||'').trim(), email=String(input.email||'').trim().toLowerCase(), phone=String(input.phone||'').trim();
-  requireThat(name&&name.length<=120&&email.length<=254&&/^\S+@\S+\.\S+$/.test(email)&&/^\+[1-9]\d{7,14}$/.test(phone),'Datos de cliente inválidos');
-  return [name,email,phone];
+const desiredProduct=new URL(location.href).searchParams.get('comprar');
+function showAuthForm(focus=false){
+  const register=location.hash==='#registro';
+  $('login').hidden=register;
+  $('register').hidden=!register;
+  if(focus && !$('auth').hidden){
+    $('status').textContent=register?'Crea tu cuenta para continuar':'Inicia sesión para continuar';
+    (register?$('register'):$('login')).querySelector('input').focus();
+  }
 }
+showAuthForm();
+window.addEventListener('hashchange',()=>showAuthForm(true));
 
-async function password(value){
-  requireThat(typeof value==='string'&&value.length>=12&&value.length<=128,'Usa entre 12 y 128 caracteres');
-  const salt=random();
-  return salt+':'+await hash(value,salt);
+const prefixGroups={'57':'Colombia','51':'Perú','1':'EE. UU., Canadá y Caribe','34':'España','52':'México','54':'Argentina','55':'Brasil','56':'Chile','58':'Venezuela','593':'Ecuador','591':'Bolivia','595':'Paraguay','598':'Uruguay','507':'Panamá','506':'Costa Rica','502':'Guatemala','503':'El Salvador','504':'Honduras','505':'Nicaragua','53':'Cuba','44':'Reino Unido','33':'Francia','49':'Alemania','39':'Italia','351':'Portugal','61':'Australia','91':'India','81':'Japón','82':'Corea del Sur','86':'China'};
+for(const code of ['57',...Object.keys(prefixGroups).filter(x=>x!=='57'),'other']){
+  const option=node('option',code==='other'?'Otro prefijo':prefixGroups[code]+' +'+code);
+  option.value=code;
+  $('prefix').append(option);
 }
-
-export const onRequest=context=>handle(context,async(request,env,db)=>{
-  const input=request.method==='GET'?null:await body(request);
-  const passwordChange=input?.action==='password';
-  const user=await session(request,db,passwordChange?'customer':'admin');
-  requireThat(user,passwordChange?'Inicia sesión como cliente':'Sin autorización',passwordChange?401:403);
-  if(user.role==='customer'){
-    const record=await one(db,'SELECT password_hash FROM customers WHERE id=?',user.customer_id);
-    const [salt,expected]=record.password_hash.split(':');
-    requireThat(typeof input.current==='string'&&input.current.length<=128&&eq(await hash(input.current,salt),expected),'La contraseña actual no coincide',403);
-    const [result]=await db.batch([
-      statement(db,'UPDATE customers SET password_hash=? WHERE id=? AND password_hash=? AND blocked=0',await password(input.password),user.customer_id,record.password_hash),
-      statement(db,'DELETE FROM sessions WHERE customer_id=? AND changes()=1',user.customer_id)
-    ]);
-    requireThat(result.meta.changes,'Tu sesión cambió. Vuelve a iniciar sesión.',409);
-    return json({ok:true});
-  }
-  const query=new URL(request.url).searchParams;
-  const historyRequest=input?.action==='history';
-  const offset=Math.max(0,Math.min(100000,Number.parseInt(historyRequest?input.offset:query.get('offset'),10)||0));
-  const customerId=historyRequest?input.id:query.get('id');
-  if(historyRequest||(request.method==='GET'&&customerId)){
-    requireThat(typeof customerId==='string'&&customerId.length>0,'Identificador de cliente inválido');
-    requireThat(await one(db,'SELECT 1 FROM customers WHERE id=? AND deleted=0',customerId),'Cliente no encontrado',404);
-    const [orders,services]=await Promise.all([
-      all(db,`SELECT id,name,quantity,state,currency,unit_amount,created,paid_at FROM orders
-        WHERE customer_id=? AND product_id IS NOT NULL AND coalesce(paid_at,created)>unixepoch()-35*86400
-        ORDER BY coalesce(paid_at,created) DESC,id LIMIT 30 OFFSET ?`,customerId,offset),
-      all(db,`SELECT o.id AS order_id,p.name AS product,pr.name AS profile,i.sold_at,i.expires_at
-        FROM inventory i JOIN orders o ON o.id=i.order_id JOIN products p ON p.id=i.product_id
-        LEFT JOIN profiles pr ON pr.id=i.profile_id
-        WHERE o.customer_id=? AND o.state='paid' AND i.state='sold' AND i.expires_at>datetime('now')
-        ORDER BY i.expires_at,i.id LIMIT 30 OFFSET ?`,customerId,offset)
-    ]);
-    return json({orders,services});
-  }
-  if(request.method==='GET'){
-    const search=(query.get('q')||'').trim().slice(0,120).normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
-    let filter='',values=[];
-    if(search){
-      const column=`replace(replace(replace(replace(replace(replace(replace(
-        replace(replace(replace(replace(replace(replace(replace(lower(name),'á','a'),'é','e'),'í','i'),'ó','o'),'ú','u'),'ü','u'),'ñ','n'),
-        'Á','a'),'É','e'),'Í','i'),'Ó','o'),'Ú','u'),'Ü','u'),'Ñ','n')`;
-      filter=` AND (instr(${column},?)>0 OR instr(lower(email),?)>0
-        OR (?<>'' AND instr(replace(replace(phone,'+',''),' ',''),?)>0))`;
-      const digits=/^[+\d(). -]+$/.test(search)?search.replace(/\D/g,''):'';
-      values=[search,search,digits,digits];
+const extra=field($('register'),'customPrefix','Prefijo internacional',{required:false});
+extra.parentElement.hidden=true;
+$('prefix').onchange=()=>{
+  extra.required=$('prefix').value==='other';
+  extra.parentElement.hidden=!extra.required;
+};
+async function orders(root,topups,offset=0){
+  const result=await api('store?offset='+offset+'&type='+(topups?'topups':'purchases'));
+  root.replaceChildren();
+  if(!result.orders.length) root.append(node('p',topups?'Aún no tienes recargas.':'Aún no tienes compras.'));
+  for(const order of result.orders){
+    const row=node('section');
+    row.append(node('h3',order.name),node('p',stateNames[order.state]+' · '+date(order.created)+' · '+money(order.unit_amount*order.quantity,order.currency)),node('small','Referencia '+order.id));
+    if(order.state==='pending'&&order.method==='binance'){
+      const detail=node('div');
+      row.append(button('Ver instrucciones de Binance Pay',async()=>{
+        binanceInstructions(detail,await api('store',{action:'resume',id:order.id}));
+      }),detail);
     }
-    return json({customers:await all(db,`SELECT id,name,email,phone,blocked,created_at,balance FROM customers
-      WHERE deleted=0 ${filter} ORDER BY created_at DESC,id LIMIT 30 OFFSET ?`,...values,offset)});
-  }
-  const b=input;
-  const id=b.action==='create'?crypto.randomUUID():b.id;
-  let change;
-  if(b.action==='create') change=statement(db,'INSERT INTO customers(id,name,email,phone,password_hash) VALUES(?,?,?,?,?)',id,...details(b),await password(b.password));
-  else{
-    requireThat(typeof id==='string'&&await one(db,'SELECT 1 FROM customers WHERE id=? AND deleted=0',id),'Cliente no encontrado',404);
-    switch(b.action){
-      case 'edit': change=statement(db,'UPDATE customers SET name=?,email=?,phone=? WHERE id=? AND deleted=0',...details(b),id);break;
-      case 'block':
-      case 'unblock': change=statement(db,'UPDATE customers SET blocked=? WHERE id=? AND deleted=0',Number(b.action==='block'),id);break;
-      case 'reset': change=statement(db,'UPDATE customers SET password_hash=? WHERE id=? AND deleted=0',await password(b.password),id);break;
-      case 'delete':
-        requireThat(b.confirmed===true,'Confirma la eliminación');
-        change=statement(db,`UPDATE customers SET deleted=1,blocked=1,name='Cliente eliminado',email=id||'@deleted.invalid',phone='',password_hash=''
-          WHERE id=? AND balance=0 AND deleted=0 AND NOT EXISTS(SELECT 1 FROM orders WHERE customer_id=? AND state IN ('pending','review'))
-          AND NOT EXISTS(SELECT 1 FROM inventory WHERE customer_id=? AND state='sold' AND expires_at>datetime('now'))`,id,id,id);
-        break;
-      default: requireThat(false,'Acción inválida');
+    if(order.state==='pending'&&['wompi','zeno'].includes(order.method)) row.append(button('Continuar pago',async()=>{
+      const result=await api('store',{action:'resume',id:order.id});
+      if(result.redirect) location.assign(result.redirect);
+      else await orders(root,topups,offset);
+    }));
+    if(!topups&&order.state==='paid'){
+      const details=node('div');
+      row.append(button('Ver entrega',async()=>{
+        const result=await api('store?delivery='+order.id);
+        const lines=[result.message];
+        for(const item of result.items){
+          lines.push(item.product,item.email?'Correo: '+item.email:'',item.password?'Contraseña: '+item.password:'',
+            item.code?'Código del producto: '+item.code:'',...item.profiles.map(p=>'Perfil '+p.name+(p.pin?' · PIN '+p.pin:'')),
+            'Vence '+item.expires+' UTC');
+        }
+        if(!result.items.length) lines.push('La vigencia de la entrega terminó.');
+        lines.push(result.warranty);
+        const text=lines.filter(Boolean).join('\n');
+        details.replaceChildren(node('pre',text),button('Copiar entrega',()=>navigator.clipboard.writeText(text)));
+      }),details);
     }
+    root.append(row);
   }
+  pager(root,offset,result.orders.length,next=>orders(root,topups,next));
+}
+async function formattedBalance(){
+  const [store,region]=await Promise.all([api('store'),api('region')]);
+  return region.currency==='USD'&&region.rate
+    ?money(Math.round(store.balance*10000/Math.round(region.rate*100)),'USD')
+    :money(store.balance*100,'COP');
+}
+async function refreshHeaderBalance(){
+  if($('private').hidden) return;
   try{
-    const changes=[change,statement(db,'INSERT INTO audit(action,subject) SELECT ?,? WHERE changes()=1','customer.'+b.action,id)];
-    if(b.action!=='create') changes.push(statement(db,'DELETE FROM sessions WHERE customer_id=? AND changes()=1',id));
-    const [result]=await db.batch(changes);
-    requireThat(result.meta.changes,'Resuelve saldo, pedidos abiertos y servicios vigentes antes de eliminar',409);
-  }catch(error){
-    requireThat(false,error.status?error.message:'No se pudo guardar. Comprueba que el correo esté disponible.',409);
+    const balance=await formattedBalance();
+    if(!$('private').hidden) $('balance-amount').textContent='Saldo disponible: '+balance;
+  }catch{
+    $('balance-amount').textContent='Saldo no disponible';
   }
-  return json({ok:true});
+}
+const privatePanel=$('private');
+function updateHeaderVisibility(){
+  $('account-balance').hidden=privatePanel.hidden;
+  $('balance-amount').textContent='Consultando saldo…';
+}
+new MutationObserver(updateHeaderVisibility).observe(privatePanel,{attributes:true,attributeFilter:['hidden']});
+window.addEventListener('focus',refreshHeaderBalance);
+window.addEventListener('pageshow',event=>{if(event.persisted) void refreshHeaderBalance()});
+
+const views={
+  'Comprar servicios':async root=>{
+    const [region,products]=await Promise.all([api('region'),api('catalog')]);
+    const available=products.filter(product=>product.approved&&(product.stock>0||product.reserved>0)&&product.price>0);
+    if(!available.length){root.append(node('p','Por ahora no hay servicios disponibles.'));return}
+    const selected=available.find(p=>p.id===desiredProduct&&p.stock>0);
+    const checkout=node('div');
+    for(const product of available){
+      const entry=node('article');
+      entry.append(node('h3',product.name),node('p',product.stock+' disponibles'+(product.reserved?' · '+product.reserved+' en espera de pago':'')));
+      const buy=button('Comprar',async()=>{
+        checkout.replaceChildren(node('h3',product.name));
+        await paymentForm(checkout,region,product);
+        checkout.scrollIntoView({block:'nearest'});
+      });
+      buy.disabled=!product.stock;
+      entry.append(buy);
+      root.append(entry);
+    }
+    root.append(checkout);
+    if(selected) await paymentForm(checkout,region,selected);
+  },
+  'Mis compras':root=>orders(root,false),
+  'Mi saldo':async root=>{
+    const balance=await formattedBalance();
+    if(!privatePanel.hidden) $('balance-amount').textContent='Saldo disponible: '+balance;
+    root.append(node('p',balance));
+  },
+  'Recargar saldo':async root=>paymentForm(root,await api('region')),
+  'Mis recargas':root=>orders(root,true),
+  'Mi perfil':async root=>{
+    const account=await api('auth?role=customer');
+    root.append(node('p',account.name),node('p',account.email),node('p',account.phone));
+    const {element,finish}=form(root,'Cambiar contraseña',async values=>{
+      await api('customers',{action:'password',...values});
+      location.reload();
+    });
+    field(element,'current','Contraseña actual',{type:'password',autocomplete:'current-password'});
+    field(element,'password','Nueva contraseña',{type:'password',minLength:12,maxLength:128,autocomplete:'new-password'});
+    finish();
+  }
+};
+const accountViews=Object.fromEntries(Object.entries(views).map(([name,render])=>[name,root=>{
+  if(name==='Mi saldo') return render(root);
+  return Promise.all([render(root),refreshHeaderBalance()]);
+}]));
+dashboard('customer',accountViews,data=>{
+  const code=$('prefix').value==='other'?data.customPrefix.replace(/^\+/,''):$('prefix').value;
+  if(!/^[1-9]\d{0,2}$/.test(code)) throw Error('Prefijo internacional inválido');
+  return {...data,phone:'+'+code+data.phone};
 });
