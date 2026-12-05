@@ -1,9 +1,9 @@
 import {$,api,button,dashboard,date,field,form,money,node,pager,stateNames} from './ui.js';
 
 async function customerActivity(root,id,offset=0){
-  const {orders,services}=await api('customers?id='+encodeURIComponent(id)+'&offset='+offset);
+  const {orders,services}=await api('customers',{action:'history',id,offset});
   if(!Array.isArray(orders)||!Array.isArray(services)){
-    throw Error('No se pudo cargar el historial del cliente. Verifica que la API de clientes esté actualizada.');
+    throw Error('La API no devolvió el historial del cliente.');
   }
   root.replaceChildren(node('h4','Servicios activos'));
   if(!services.length) root.append(node('p','No hay servicios activos en esta página.'));
