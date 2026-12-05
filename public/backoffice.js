@@ -156,14 +156,14 @@ function binancePayments(root){
       if(result.scanned===100) payments.append(node('small','Binance devolvió el máximo de 100 registros para esta consulta.'));
     }),payments);
 }
-async function settings(root,section){
+async function renderSettings(root,section){
   const {settings,wompiReady,binanceReady,zenoReady}=await api('operations');
   root.replaceChildren();
   const payments=section==='payments';
   const {element,finish}=form(root,payments?'Guardar métodos de pago':'Guardar tasa de cambio',async values=>{
     await api('operations',payments?{action:'paymentSettings',sales:values.sales==='on',wompi:wompiReady}:
       {action:'exchangeSettings',rate:values.rate,rateSource:values.rateSource,rateDate:values.rateDate});
-    await settings(root,section);
+    await renderSettings(root,section);
     root.prepend(node('p',payments?'Configuración de pagos guardada.':'Tasa de cambio guardada.'));
   });
   if(payments){
@@ -194,6 +194,6 @@ dashboard('admin',{
   'Inventario':inventory,
   'Historial de ventas':root=>orderList(root,'purchases'),
   'Saldos y recargas':root=>orderList(root,'topups'),
-  'Métodos de pago':root=>settings(root,'payments'),
-  'Configuración':root=>settings(root,'exchange')
+  'Métodos de pago':root=>renderSettings(root,'payments'),
+  'Configuración':root=>renderSettings(root,'exchange')
 });
