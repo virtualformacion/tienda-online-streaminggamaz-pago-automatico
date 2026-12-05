@@ -1,3 +1,4 @@
+import {zenoLink,zenoReady} from '../../lib/zeno.js';
 import {all,body,countryOf,digest,expire,handle,json,now,one,requireThat,run,session,usdCents,validRate,vault,wompiReady} from '../../lib/core.js';
 
 async function checkout(request,env,db,customer,input){
@@ -8,12 +9,14 @@ async function checkout(request,env,db,customer,input){
   const currency=country==='CO'?'COP':'USD';
   requireThat(currency==='COP'||validRate(settings),'Tasa USD pendiente de actualización',409);
   const {method,productId,requestId}=input;
+  const binance=method==='binance';
+  const databaseMethod=binance?'wompi':method;
   requireThat(/^[a-f0-9]{32}$/.test(requestId||''),'Referencia de solicitud inválida');
-  requireThat(method==='balance'||(method==='wompi'&&currency==='COP'&&settings.wompi&&wompiReady(env)),'Método no disponible');
+  requireThat(method==='balance'||(method==='wompi'&&currency==='COP'&&wompiReady(env))||(binance&&zenoReady(env)),'Método no disponible');
   const found=await one(db,'SELECT * FROM orders WHERE id=?',requestId);
   if(found){
-    requireThat(found.customer_id===customer.customer_id && found.method===method && found.product_id===(productId||null),'Referencia en uso',409);
-    return paymentLink(request,env,found);
+    requireThat(found.customer_id===customer.customer_id && found.method===databaseMethod && Boolean(found.zeno_order)===binance && !found.binance_amount && found.product_id===(productId||null),'Referencia en uso',409);
+    return paymentLink(request,env,db,found);
   }
   const product=productId ? await one(db,'SELECT * FROM products WHERE id=? AND active=1 AND approved=1',productId):null;
   requireThat(!productId||product,'Servicio no disponible',404);
@@ -28,22 +31,26 @@ async function checkout(request,env,db,customer,input){
   if(method==='wompi') requireThat(cop>=2000,'Importe mínimo de la tienda para Wompi: 2.000 COP');
   await expire(db);
   try{
-    await run(db,`INSERT INTO orders(id,customer_id,product_id,name,quantity,unit_amount,cop,currency,rate,rate_source,rate_at,days,warranty,delivery,method,deadline)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,requestId,customer.customer_id,product?.id??null,product?.name??'Recarga de saldo',quantity,unitAmount,cop,currency,
-      validRate(settings)?settings.rate:null,validRate(settings)?settings.rate_source:null,validRate(settings)?settings.rate_at:null,product?.days??0,product?.warranty??'',product?.delivery??'',method,now()+1800);
+    await run(db,`INSERT INTO orders(id,customer_id,product_id,name,quantity,unit_amount,cop,currency,rate,rate_source,rate_at,days,warranty,delivery,method,deadline,zeno_order)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,requestId,customer.customer_id,product?.id??null,product?.name??'Recarga de saldo',quantity,unitAmount,cop,currency,
+      validRate(settings)?settings.rate:null,validRate(settings)?settings.rate_source:null,validRate(settings)?settings.rate_at:null,product?.days??0,product?.warranty??'',product?.delivery??'',databaseMethod,now()+(binance?2100:1800),Number(binance));
   }catch(error){
     if(String(error).includes('too many pending')) requireThat(false,'Tienes cinco pedidos pendientes. Revisa tu historial antes de crear otro.',409);
     if(String(error).includes('insufficient stock')||String(error).includes('account conflict')) requireThat(false,'Existencias insuficientes',409);
     if(String(error).includes('insufficient balance')) requireThat(false,'Saldo insuficiente',409);
-    const simultaneous=await one(db,'SELECT * FROM orders WHERE id=? AND customer_id=? AND method=? AND product_id IS ?',requestId,customer.customer_id,method,productId||null);
-    if(simultaneous) return paymentLink(request,env,simultaneous);
+    const simultaneous=await one(db,'SELECT * FROM orders WHERE id=? AND customer_id=? AND method=? AND product_id IS ? AND zeno_order=? AND binance_amount IS NULL',requestId,customer.customer_id,databaseMethod,productId||null,Number(binance));
+    if(simultaneous) return paymentLink(request,env,db,simultaneous);
     throw error;
   }
-  return paymentLink(request,env,await one(db,'SELECT * FROM orders WHERE id=?',requestId));
+  return paymentLink(request,env,db,await one(db,'SELECT * FROM orders WHERE id=?',requestId),true);
 }
 
-async function paymentLink(request,env,order){
+async function paymentLink(request,env,db,order,create=false){
   const result={id:order.id,state:order.state};
+  if(order.zeno_order) return zenoLink(request,env,db,order,create);
+  if(order.binance_amount){
+    return json({...result,binance:{uid:order.binance_uid,amount:order.binance_amount,deadline:order.deadline,reported:Boolean(order.binance_tx)}});
+  }
   if(order.method==='wompi'&&order.state==='pending'&&order.deadline>now()){
     const amount=String(order.unit_amount*order.quantity);
     const expiration=new Date(order.deadline*1000).toISOString();
@@ -88,15 +95,23 @@ export const onRequest = context => handle(context, async (request,env,db)=>{
     if(query.has('delivery')) return delivery(db,env,customer,query.get('delivery'));
     const offset=Math.max(0,Math.min(100000,Number.parseInt(query.get('offset'),10)||0));
     const filter=query.get('type')==='topups'?'AND product_id IS NULL':query.get('type')==='purchases'?'AND product_id IS NOT NULL':'';
-    const orders=await all(db,`SELECT id,name,quantity,currency,state,created,paid_at,deadline,method,unit_amount,product_id
+    const orders=await all(db,`SELECT id,name,quantity,currency,state,created,paid_at,deadline,CASE WHEN zeno_order=1 THEN 'zeno' WHEN binance_amount IS NOT NULL THEN 'binance' ELSE method END AS method,unit_amount,product_id
       FROM orders WHERE customer_id=? ${filter} AND COALESCE(paid_at,created)>unixepoch()-35*86400 ORDER BY created DESC,id LIMIT 30 OFFSET ?`,customer.customer_id,offset);
     return json({balance:customer.balance,orders});
   }
   const input=await body(request);
+  if(input.action==='reportBinance'){
+    requireThat(typeof input.tx==='string'&&/^[a-zA-Z0-9_-]{6,100}$/.test(input.tx),'Identificador de transacción inválido');
+    const result=await run(db,`UPDATE orders SET binance_tx=? WHERE id=? AND customer_id=? AND binance_amount IS NOT NULL
+      AND state='pending' AND deadline>unixepoch() AND NOT EXISTS(SELECT 1 FROM receipts WHERE provider='binance' AND tx=?)`,
+      input.tx,input.id,customer.customer_id,input.tx);
+    requireThat(result.meta.changes,'El pedido no está disponible o este pago ya fue aplicado',409);
+    return json({ok:true});
+  }
   if(input.action==='resume'){
     const order=await one(db,'SELECT * FROM orders WHERE id=? AND customer_id=?',input.id,customer.customer_id);
     requireThat(order,'Pedido no encontrado',404);
-    return paymentLink(request,env,order);
+    return paymentLink(request,env,db,order);
   }
   requireThat(input.action==='checkout','Acción desconocida');
   return checkout(request,env,db,customer,input);

@@ -189,3 +189,98 @@ test('Binance personal sólo consulta como administrador y filtra por receptor',
   assert.equal((await call('binance-history',{},admin.cookie)).status,429);
   assert.equal(mock.mock.callCount(),1);
 });
+
+test('separar medios y tasa mantiene Wompi en Colombia y permite eliminar sólo productos sin dependencias',async()=>{
+  const {call}=setup();
+  const admin=(await call('auth',{action:'admin',password:'demo-only-admin-password'})).cookie;
+  assert.equal((await call('operations',{action:'paymentSettings',sales:true,wompi:true},admin)).status,200);
+  assert.equal((await call('operations',{action:'exchangeSettings',rate:''},admin)).status,200);
+  assert.deepEqual((await call('region')).data.methods,['wompi']);
+  assert.deepEqual((await call('region',null,null,'PE')).data.methods,[]);
+  const products=(await call('catalog?admin=1',null,admin)).data;
+  const seed=products.find(product=>product.id==='0');
+  const id=crypto.randomUUID();
+  assert.equal((await call('catalog',{...seed,id,active:true,approved:true},admin)).status,200);
+  assert.equal((await call('catalog',{action:'delete',id},admin)).status,200);
+  assert.equal((await call('catalog',{action:'delete',id:'6'},admin)).status,409);
+});
+
+
+test('Zeno crea un checkout único por pedido y acredita solo con confirmación firmada',async t=>{
+  const {call,env,sql}=setup();
+  const {createHmac}=await import('node:crypto');
+  const secret=Buffer.alloc(32,17);
+  Object.assign(env,{ZENO_API_KEY:'sk_local',ZENO_WEBHOOK_SECRET:'whsec_'+secret.toString('base64'),ZENO_BINANCE_READY:'true'});
+  const admin=(await call('auth',{action:'admin',password:'demo-only-admin-password'})).cookie;
+  const customer=(await call('auth',register)).cookie;
+  assert.equal((await call('operations',{action:'paymentSettings',sales:true,wompi:false},admin)).status,200);
+  assert.deepEqual((await call('region',null,null,'CO')).data.methods,['wompi','binance']);
+  assert.deepEqual((await call('region',null,null,'PE')).data.methods,['binance']);
+  const checkouts=new Map();
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+    assert.equal(new URL(url).origin,'https://api.zenobank.io');
+    if(options.method==='POST'){
+      const data=JSON.parse(options.body);
+      assert.equal(options.headers['X-API-Key'],'sk_local');
+      assert.equal(data.priceCurrency,'COP');
+      assert.equal(data.priceAmount,'8000.00');
+      const id='ch_mock'+(checkouts.size+1);
+      const result={...data,id,checkoutUrl:'https://pay.zenobank.io/'+id,status:'OPEN',paidAmount:'0'};
+      checkouts.set(id,result);
+      return Response.json(result);
+    }
+    return Response.json(checkouts.get(url.split('/').pop()));
+  });
+  const id=requestId();
+  const purchase={action:'checkout',method:'binance',requestId:id,amount:8000};
+  const first=await call('store',purchase,customer);
+  assert.equal(first.status,200);
+  assert.equal((await call('store',purchase,customer)).data.redirect,first.data.redirect);
+  assert.equal(checkouts.size,1);
+  const other=await call('store',{...purchase,requestId:requestId()},customer);
+  assert.notEqual(other.data.redirect,first.data.redirect);
+  const firstCheckout=checkouts.get('ch_mock1');
+  assert.equal(firstCheckout.orderId,id);
+  firstCheckout.status='COMPLETED';
+  firstCheckout.paidAmount='8000.00';
+  async function notify(data,valid=true){
+    const raw=JSON.stringify({type:'checkout.completed',data});
+    const id='msg_testwebhook',timestamp=String(Math.floor(Date.now()/1000));
+    const signature=createHmac('sha256',valid?secret:Buffer.alloc(32)).update(id+'.'+timestamp+'.'+raw).digest('base64');
+    return dispatch(new Request(origin+'/api/zeno',{method:'POST',body:raw,headers:{
+      'svix-id':id,'svix-timestamp':timestamp,'svix-signature':'v1,'+signature
+    }}),env,'CO');
+  }
+  assert.equal((await notify(firstCheckout,false)).status,401);
+  assert.equal((await notify({...firstCheckout,id:'ch_mock2'})).status,409);
+  assert.equal((await call('store',null,customer)).data.balance,0);
+  assert.equal((await notify(firstCheckout)).status,200);
+  assert.equal((await notify(firstCheckout)).status,200);
+  assert.equal((await call('store',null,customer)).data.balance,8000);
+  assert.equal(sql.prepare("SELECT count(*) AS n FROM receipts WHERE provider='zeno'").get().n,1);
+  assert.equal(sql.prepare("SELECT state FROM orders WHERE zeno_checkout_id='ch_mock2'").get().state,'pending');
+  sql.exec("UPDATE products SET price_cop=8000,active=1,approved=1 WHERE id='0'");
+  const inventory=await call('inventory',{action:'add',productId:'0',email:'zeno-delivery@example.com',password:'test-password',
+    profiles:[{name:'Cliente',pin:'0134'}],authorized:true},admin);
+  assert.equal(inventory.status,200);
+  const productOrder=await call('store',{...purchase,requestId:requestId(),productId:'0',quantity:1},customer);
+  assert.equal(productOrder.status,200);
+  const productCheckout=checkouts.get('ch_mock3');
+  assert.equal(productCheckout.items[0].quantity,1);
+  productCheckout.status='PARTIALLY_PAID';
+  productCheckout.paidAmount='1000.00';
+  assert.equal((await notify(productCheckout)).status,200);
+  assert.equal((await call('store?delivery='+productOrder.data.id,null,customer)).status,404);
+  assert.equal((await call('store',null,customer)).data.balance,8000);
+
+  const repurchase=await call('store',{...purchase,requestId:requestId(),productId:'0',quantity:1},customer);
+  assert.equal(repurchase.status,200);
+  const paidCheckout=checkouts.get('ch_mock4');
+  paidCheckout.status='COMPLETED';
+  paidCheckout.paidAmount='8000.00';
+  assert.equal((await notify(paidCheckout)).status,200);
+  const delivered=await call('store?delivery='+repurchase.data.id,null,customer);
+  assert.equal(delivered.status,200);
+  assert.equal(delivered.data.items[0].profiles[0].pin,'0134');
+
+});

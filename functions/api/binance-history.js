@@ -1,7 +1,7 @@
 import {body,encoder,handle,hex,json,now,one,requireThat,session} from '../../lib/core.js';
 
 export function receivedPayments(records,uid){
-  return records.filter(row=>row?.receiverInfo?.binanceId===uid &&
+  return records.filter(row=>row?.receiverInfo?.binanceId?.toString()===uid &&
     ['C2C','PAY'].includes(row.orderType) &&
     typeof row.transactionId==='string' && Number.isSafeInteger(row.transactionTime) &&
     /^[A-Z0-9]{2,15}$/.test(row.currency||'') &&
@@ -9,9 +9,7 @@ export function receivedPayments(records,uid){
     .map(row=>({id:row.transactionId,amount:row.amount,currency:row.currency,time:row.transactionTime,type:row.orderType}));
 }
 
-export const onRequestPost=context=>handle(context,async(request,env,db)=>{
-  requireThat((await session(request,db))?.role==='admin','Sin autorización',403);
-  await body(request);
+export async function loadBinancePayments(env,db){
   const {BINANCE_API_KEY:key,BINANCE_API_SECRET:secret,BINANCE_RECEIVER_UID:uid}=env;
   requireThat(key&&secret&&/^\d{1,30}$/.test(uid||''),'Configura la API de lectura y el UID receptor de Binance',503);
   const current=now();
@@ -34,5 +32,11 @@ export const onRequestPost=context=>handle(context,async(request,env,db)=>{
   requireThat(response.ok,'Binance rechazó la consulta. Revisa permisos, restricciones de IP o disponibilidad regional.',502);
   const result=await response.json();
   requireThat(result.code==='000000'&&Array.isArray(result.data),'Binance no devolvió un historial válido',502);
-  return json({payments:receivedPayments(result.data,uid),scanned:result.data.length});
+  return {payments:receivedPayments(result.data,uid),scanned:result.data.length};
+}
+
+export const onRequestPost=context=>handle(context,async(request,env,db)=>{
+  requireThat((await session(request,db))?.role==='admin','Sin autorización',403);
+  await body(request);
+  return json(await loadBinancePayments(env,db));
 });

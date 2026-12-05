@@ -38,7 +38,7 @@ export const testEnv=db=>({
 export async function dispatch(request,env,country){
   request.cf=country?{country}:undefined;
   const {pathname}=new URL(request.url);
-  const endpoint=pathname.match(/^\/api\/(auth|catalog|customers|inventory|operations|region|store|wompi|binance-history)$/)?.[1];
+  const endpoint=pathname.match(/^\/api\/(auth|catalog|customers|inventory|operations|region|store|wompi|binance-history|zeno)$/)?.[1];
   if(!endpoint) return new Response('Not found',{status:404});
   const module=await import('../functions/api/'+endpoint+'.js');
   const handler=module.onRequest||module['onRequest'+request.method[0]+request.method.slice(1).toLowerCase()];

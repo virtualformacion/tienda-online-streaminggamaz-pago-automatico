@@ -15,6 +15,14 @@ export const onRequest=context=>handle(context,async(request,env,db)=>{
   requireThat(raw.length<=720000,'Imagen demasiado grande',413);
   const b=JSON.parse(raw);
   requireThat(typeof b.id==='string'&&/^[a-zA-Z0-9-]{1,80}$/.test(b.id),'ID inválido');
+  if(b.action==='delete'){
+    const deleted=await run(db,`DELETE FROM products WHERE id=?
+      AND NOT EXISTS(SELECT 1 FROM inventory WHERE product_id=products.id)
+      AND NOT EXISTS(SELECT 1 FROM orders WHERE product_id=products.id)
+      AND NOT EXISTS(SELECT 1 FROM bundle_lines WHERE bundle=products.id OR component=products.id)`,b.id);
+    requireThat(deleted.meta.changes,'Este producto tiene inventario, pedidos o pertenece a un combo. Puedes ocultarlo.',409);
+    return json({ok:true});
+  }
   if(b.action==='hide'){
     await run(db,'UPDATE products SET active=0 WHERE id=?',b.id);
     return json({ok:true});

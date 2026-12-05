@@ -51,7 +51,7 @@ export const onRequestPost=context=>handle(context,async (request,env,db)=>{
   const tx=(await response.json()).data;
   requireThat(tx?.id===source.id&&typeof tx.reference==='string'&&typeof tx.currency==='string'&&Number.isSafeInteger(tx.amount_in_cents),
     'Respuesta Wompi inválida',503);
-  const order=await one(db,"SELECT * FROM orders WHERE id=? AND method='wompi'",tx.reference);
+  const order=await one(db,"SELECT * FROM orders WHERE id=? AND method='wompi' AND binance_amount IS NULL AND zeno_order=0",tx.reference);
   if(order) await reconcile(db,order,tx);
   return json({ok:true});
 });

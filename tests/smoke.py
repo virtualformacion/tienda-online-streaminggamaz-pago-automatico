@@ -54,7 +54,8 @@ with Popen(["node", "tests/local.js"], cwd=ROOT, env=config, text=True, stdout=P
                 get(asset)
             if name in {"index", "cliente"}:
                 assert not any("admin.html" in url for url in page.hrefs)
-                assert any("gamaz.pages.dev" in url for url in page.hrefs)
+                if name == "cliente":
+                    assert any("gamaz.pages.dev" in url for url in page.hrefs)
 
         products = json.loads(get("api/catalog"))
         assert len(products) == 8

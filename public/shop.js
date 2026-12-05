@@ -13,10 +13,6 @@ async function open(product){
   await paymentForm(content,region,product,status);
   dialog.showModal();
 }
-$('topup').onclick=()=>open(null);
-$('shop').onclick=()=>$('catalog').scrollIntoView({behavior:'smooth'});
-$('purchases').onclick=()=>location.assign('cliente.html#compras');
-$('transactions').onclick=()=>location.assign('cliente.html#recargas');
 $('close-payment').onclick=()=>dialog.close();
 $('support').onclick=()=>$('menu').hidden=!$('menu').hidden;
 for(const message of ['Tengo problemas para pagar','Tengo problemas con mi cuenta','¿Dónde puedo ver mi cuenta?','Otra consulta']){
@@ -29,10 +25,9 @@ for(const message of ['Tengo problemas para pagar','Tengo problemas con mi cuent
 async function load(){
   const [detected,products,account]=await Promise.all([api('region'),api('catalog'),api('store').catch(()=>null)]);
   region=detected;
-  $('country').textContent=region.country?'País detectado · '+new Intl.DisplayNames(['es'],{type:'region'}).of(region.country):'País no identificado. Los pagos requieren conocer tu región.';
-  $('balance').textContent=account&&region.currency==='COP'?money(account.balance*100,'COP'):
-    account&&region.rate&&region.currency==='USD'?money(Math.round(account.balance*10000/Math.round(region.rate*100)),'USD'):'—';
-  for(const product of products){
+  const available=products.filter(product=>product.approved&&product.stock>0&&product.price>0);
+  if(!available.length) $('catalog').append(node('p','Por ahora no hay servicios disponibles.'));
+  for(const product of available){
     const card=node('article');
     card.className='product';
     const image=node('img');
@@ -41,8 +36,8 @@ async function load(){
     const body=node('div');
     const price=Math.round(product.price*(100-product.discount)/100);
     const minor=region.currency==='COP'?price*100:region.rate?Math.round(price*10000/Math.round(region.rate*100)):0;
-    const buy=button('Comprar',()=>open(product));
-    buy.disabled=!region.sales||!region.currency||!product.approved||!product.stock||!minor;
+    const buy=button('Comprar',()=>account?open(product):location.assign('cliente.html?comprar='+encodeURIComponent(product.id)));
+    buy.disabled=Boolean(account)&&(!region.sales||!region.currency||!minor);
     body.append(node('h3',product.name),node('small',product.category+' · '+product.days+' días'));
     if(product.description) body.append(node('p',product.description));
     body.append(node('p',product.approved&&minor?money(minor,region.currency):'Precio pendiente'));
@@ -52,4 +47,4 @@ async function load(){
     $('catalog').append(card);
   }
 }
-load().catch(error=>{$('country').textContent=error.message;$('catalog').textContent='Catálogo no disponible'});
+load().catch(error=>{$('catalog').textContent='Catálogo no disponible'});

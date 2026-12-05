@@ -61,7 +61,15 @@ function inventoryForm(root,products,save,prior=null,record=null){
     });
   });
   if(!prior) field(element,'productId','Servicio',{choices:products.map(p=>[p.id,p.name])});
-  field(element,'service','Identificador de plataforma (por ejemplo, netflix)',{value:record?.service,maxLength:80});
+  const platform=field(element,'service','Plataforma de un servicio personalizado',{value:record?.service,maxLength:80,required:false});
+  const selection=element.elements.namedItem('productId');
+  function displayPlatform(){
+    const custom=!/^(0|1|2|3|4|5|7)$/.test(prior?.product_id||selection?.value);
+    platform.parentElement.hidden=!custom;
+    platform.required=custom;
+  }
+  if(selection) selection.onchange=displayPlatform;
+  displayPlatform();
   field(element,'email','Correo',{type:'email',required:false,value:record?.email});
   field(element,'password','Contraseña de la cuenta',{type:'password',required:false,value:record?.password,autocomplete:'off'});
   field(element,'code','Código de producto',{required:false,value:record?.code,autocomplete:'off'});
@@ -74,7 +82,7 @@ async function inventory(root,offset=0){
   root.replaceChildren();
   const add=node('details');
   add.append(node('summary','Agregar inventario'));
-  if(result.products.length) inventoryForm(add,result.products,async values=>{await api('inventory',values);await inventory(root,offset)});
+  if(result.products.length) inventoryForm(add,result.products,async values=>{await api('inventory',values);await inventory(root,offset);root.prepend(node('p','Inventario agregado correctamente.'))});
   root.append(add);
   const counts=node('details');
   counts.append(node('summary','Existencias por servicio'));
@@ -111,6 +119,14 @@ async function orderList(root,kind,offset=0){
     const row=node('section');
     row.append(node('h3',order.name),node('p',[order.buyer,date(order.created),stateNames[order.state],money(order.unit_amount*order.quantity,order.currency)].join(' · ')),
       node('small','Referencia '+order.id),node('p',order.receipts||''));
+    if(order.method==='binance'&&order.state==='pending'&&order.binance_tx){
+      row.append(node('p','Binance Pay · '+(order.binance_amount/100).toFixed(2)+' USDT · '+order.binance_tx),
+        button('Confirmar abono Binance',async()=>{
+          if(!confirm('¿Comprobaste que este identificador corresponde al pago de este cliente? GAMAZ también comprobará el abono en Binance.'))return;
+          await api('operations',{action:'approveBinance',id:order.id,confirmed:true});
+          await orderList(root,kind,offset);
+        }));
+    }
     if(['paid','review'].includes(order.state)){
       const panel=node('details');
       panel.append(node('summary','Registrar devolución'));
@@ -140,22 +156,34 @@ function binancePayments(root){
       if(result.scanned===100) payments.append(node('small','Binance devolvió el máximo de 100 registros para esta consulta.'));
     }),payments);
 }
-async function settings(root){
-  const {settings,wompiReady}=await api('operations');
+async function settings(root,section){
+  const {settings,wompiReady,binanceReady,zenoReady}=await api('operations');
   root.replaceChildren();
-  const {element,finish}=form(root,'Guardar configuración',async values=>{
-    await api('operations',{action:'settings',rate:values.rate,rateSource:values.rateSource,rateDate:values.rateDate,
-      sales:values.sales==='on',wompi:values.wompi==='on'});
-    $('status').textContent='Configuración guardada';
+  const payments=section==='payments';
+  const {element,finish}=form(root,payments?'Guardar métodos de pago':'Guardar tasa de cambio',async values=>{
+    await api('operations',payments?{action:'paymentSettings',sales:values.sales==='on',wompi:wompiReady}:
+      {action:'exchangeSettings',rate:values.rate,rateSource:values.rateSource,rateDate:values.rateDate});
+    await settings(root,section);
+    root.prepend(node('p',payments?'Configuración de pagos guardada.':'Tasa de cambio guardada.'));
   });
-  field(element,'rate','Tasa COP por USD',{type:'number',min:100,max:100000,step:0.01,value:settings.rate??'',required:false});
-  field(element,'rateSource','Enlace de la fuente',{type:'url',value:settings.rate_source??'',required:false});
-  field(element,'rateDate','Fecha de la tasa',{type:'date',value:settings.rate_at?new Date(settings.rate_at*1000).toISOString().slice(0,10):'',required:false});
-  field(element,'sales','Habilitar compras y recargas',{type:'checkbox',value:settings.sales});
-  field(element,'wompi','Habilitar Wompi',{type:'checkbox',value:settings.wompi}).disabled=!wompiReady;
-  if(!wompiReady) element.append(node('p','Wompi requiere las variables de configuración.'));
+  if(payments){
+    field(element,'sales','Habilitar compras y recargas',{type:'checkbox',value:settings.sales});
+
+    element.append(node('p',wompiReady?'Wompi configurado. Verifica un pago y su notificación antes de abrir ventas.':'Completa la llave pública y los secretos de integridad y eventos en Cloudflare.'));
+    element.append(node('p',zenoReady?'Binance Pay mediante Zeno disponible.':'Configura Zeno para habilitar el checkout automático de Binance Pay.'));
+  }else{
+    field(element,'rate','Tasa COP por USD',{type:'number',min:100,max:100000,step:0.01,value:settings.rate??'',required:false});
+    field(element,'rateSource','Enlace de la fuente',{type:'url',value:settings.rate_source??'',required:false});
+    field(element,'rateDate','Fecha de la tasa',{type:'date',value:settings.rate_at?new Date(settings.rate_at*1000).toISOString().slice(0,10):'',required:false});
+  }
   finish();
-  binancePayments(root);
+  if(payments){
+    const reconciliation=node('details');
+    reconciliation.append(node('summary','Consulta administrativa de abonos Binance Pay'));
+    if(binanceReady) binancePayments(reconciliation);
+    else reconciliation.append(node('p','Completa las variables de Binance en Cloudflare para consultar transferencias.'));
+    root.append(reconciliation);
+  }
 }
 dashboard('admin',{
   'Resumen de ventas':async root=>{
@@ -166,6 +194,6 @@ dashboard('admin',{
   'Inventario':inventory,
   'Historial de ventas':root=>orderList(root,'purchases'),
   'Saldos y recargas':root=>orderList(root,'topups'),
-  'Métodos de pago':settings,
-  'Configuración':settings
+  'Métodos de pago':root=>settings(root,'payments'),
+  'Configuración':root=>settings(root,'exchange')
 });

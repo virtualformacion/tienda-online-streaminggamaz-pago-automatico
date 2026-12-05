@@ -1,4 +1,17 @@
-import {$,api,button,dashboard,date,field,form,money,node,pager,paymentForm,stateNames} from './ui.js';
+import {$,api,binanceInstructions,button,dashboard,date,field,form,money,node,pager,paymentForm,stateNames} from './ui.js';
+
+const desiredProduct=new URL(location.href).searchParams.get('comprar');
+function showAuthForm(focus=false){
+  const register=location.hash==='#registro';
+  $('login').hidden=register;
+  $('register').hidden=!register;
+  if(focus && !$('auth').hidden){
+    $('status').textContent=register?'Crea tu cuenta para continuar':'Inicia sesión para continuar';
+    (register?$('register'):$('login')).querySelector('input').focus();
+  }
+}
+showAuthForm();
+window.addEventListener('hashchange',()=>showAuthForm(true));
 
 const prefixGroups={'57':'Colombia','51':'Perú','1':'EE. UU., Canadá y Caribe','34':'España','52':'México','54':'Argentina','55':'Brasil','56':'Chile','58':'Venezuela','593':'Ecuador','591':'Bolivia','595':'Paraguay','598':'Uruguay','507':'Panamá','506':'Costa Rica','502':'Guatemala','503':'El Salvador','504':'Honduras','505':'Nicaragua','53':'Cuba','44':'Reino Unido','33':'Francia','49':'Alemania','39':'Italia','351':'Portugal','61':'Australia','91':'India','81':'Japón','82':'Corea del Sur','86':'China'};
 for(const code of ['57',...Object.keys(prefixGroups).filter(x=>x!=='57'),'other']){
@@ -19,7 +32,13 @@ async function orders(root,topups,offset=0){
   for(const order of result.orders){
     const row=node('section');
     row.append(node('h3',order.name),node('p',stateNames[order.state]+' · '+date(order.created)+' · '+money(order.unit_amount*order.quantity,order.currency)),node('small','Referencia '+order.id));
-    if(order.state==='pending'&&order.method==='wompi') row.append(button('Continuar pago',async()=>{
+    if(order.state==='pending'&&order.method==='binance'){
+      const detail=node('div');
+      row.append(button('Ver instrucciones de Binance Pay',async()=>{
+        binanceInstructions(detail,await api('store',{action:'resume',id:order.id}));
+      }),detail);
+    }
+    if(order.state==='pending'&&['wompi','zeno'].includes(order.method)) row.append(button('Continuar pago',async()=>{
       const result=await api('store',{action:'resume',id:order.id});
       if(result.redirect) location.assign(result.redirect);
       else await orders(root,topups,offset);
@@ -45,6 +64,22 @@ async function orders(root,topups,offset=0){
   pager(root,offset,result.orders.length,next=>orders(root,topups,next));
 }
 const views={
+  'Comprar servicios':async root=>{
+    const [region,products]=await Promise.all([api('region'),api('catalog')]);
+    const available=products.filter(product=>product.approved&&product.stock>0&&product.price>0);
+    if(!available.length){root.append(node('p','Por ahora no hay servicios disponibles.'));return}
+    const selected=available.find(p=>p.id===desiredProduct);
+    const checkout=node('div');
+    for(const product of available){
+      root.append(button(product.name,async()=>{
+        checkout.replaceChildren(node('h3',product.name));
+        await paymentForm(checkout,region,product);
+        checkout.scrollIntoView({block:'nearest'});
+      }));
+    }
+    root.append(checkout);
+    if(selected) await paymentForm(checkout,region,selected);
+  },
   'Mis compras':root=>orders(root,false),
   'Mi saldo':async root=>{
     const [store,region]=await Promise.all([api('store'),api('region')]);

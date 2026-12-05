@@ -11,7 +11,7 @@ Tienda y paneles del V9 para Cloudflare Pages y D1. El interruptor general y Wom
 | Inventario y compras | Cuenta completa, perfil, otros códigos y combo. Alta, edición, retirada, reserva atómica, liberación, entrega privada y vencimiento. |
 | Moneda | País desde Cloudflare. COP para Colombia y USD fuera de Colombia. Tasa publicada y anotada por administración. Saldo contable en COP. |
 | Wompi | Checkout y eventos firmados con segunda consulta a Wompi. Pruebas locales con simulación. Pendiente verificar Sandbox, métodos habilitados y liquidación en la cuenta comercial. |
-| Binance Pay | Consulta de abonos de la cuenta personal disponible en administración. El checkout automático requiere acceso a Binance Pay Merchant o una interfaz comercial equivalente. |
+| Binance Pay | Checkout y confirmación automáticos vía Zeno. Consulta directa de abonos opcional para administración. |
 | Portal GAMAZ | Enlace existente conservado. El portal adjunto crea usuarios con permisos por defecto y los restringe en otro paso. El alta automática, permisos por tipo de producto y revocación de accesos nuevos siguen bloqueados hasta disponer de una operación privada que aplique los permisos al crear el acceso y de autorización para cada acción del proveedor. |
 | Contraseñas de clientes | Se conservan con hash PBKDF2. El panel puede restablecerlas y revoca sesiones. La recuperación es por soporte WhatsApp. SMS requiere contratación y verificación propia. |
 
@@ -98,3 +98,21 @@ En el plan gratuito, revisa las cuotas diarias de filas y el tamaño de D1 antes
 ## Consulta de Binance Pay personal
 
 En **Panel administrativo → Métodos de pago**, usa **Consultar Binance Pay**. En las variables de Cloudflare configura `BINANCE_API_KEY` y `BINANCE_API_SECRET` como secretos, y `BINANCE_RECEIVER_UID` con el UID numérico de la cuenta receptora. Usa la API personal HMAC con permiso de lectura. La consulta firma un GET a Binance, revisa hasta 100 movimientos de los últimos siete días y muestra sólo abonos Pay o C2C que identifiquen tu UID como receptor. La consulta tiene un intervalo global de cinco minutos. No acredita pedidos, no cambia saldos y no envía dinero. Los depósitos por red y los movimientos sin UID receptor visible no se muestran. Verifica una transferencia conocida con tus credenciales para confirmar acceso y compatibilidad de red antes de utilizar la consulta operativamente. [Binance Pay REST API](https://developers.binance.info/en/docs/catalog/investment-and-services-pay/api/rest-api/)
+
+## Actualizar una instalación V9 existente
+
+Extrae la revisión en una carpeta aparte y copia el contenido sobre la carpeta local donde ya hiciste `git init`. Confirma el reemplazo de los archivos existentes. Desde esa carpeta ejecuta `git add .`, `git commit -m "Corregir catálogo y paneles GAMAZ"` y `git push` por separado. El despliegue Git de Pages toma el nuevo commit. Esta revisión amplía la base D1 sin reemplazarla. Sigue el orden de migración indicado abajo antes de subir los cambios.
+
+En **Métodos de pago**, los controles de compra/recarga y Wompi para Colombia se guardan juntos y por separado de la TRM en **Configuración**. Activa ventas reales después de verificar el flujo de Wompi. Para publicar un servicio en el catálogo de visitantes, márcalo como revisado, visible y carga inventario. Puedes eliminar un producto creado por error mientras no tenga inventario, pedidos ni relación con combos. Para productos con referencias usa **Ocultar**. La contraseña de un cliente se puede restablecer desde administración. El hash de la contraseña anterior no se puede recuperar.
+
+### Binance Pay automático mediante Zeno
+
+1. Vincula la cuenta personal de Binance en **Zeno → Settings → Payments**, con una clave exclusiva de solo lectura. En Zeno usa una tienda dedicada si también ofreces otros medios. La API pública de creación de Zeno no documenta un filtro de método por checkout. Verifica que tu checkout muestre Binance Pay y solo los métodos que aceptas antes de habilitarlo en GAMAZ.
+2. Desde la carpeta local actualizada ejecuta `npm run preparar:cloudflare` para aplicar las migraciones 0005 y 0006 pendientes en la D1 existente. Después actualiza el repositorio y deja que Cloudflare publique el nuevo código.
+3. En **Zeno → Developer → Webhooks**, registra `https://tienda-online-streaming.pages.dev/api/zeno` para los eventos `checkout.completed`, `checkout.expired` y `checkout.partially_paid`. Copia su secreto de firma `whsec_` al secreto **ZENO_WEBHOOK_SECRET** de Cloudflare. En **Zeno → Developer → API keys** copia la clave de la misma tienda a **ZENO_API_KEY**, también como secreto.
+4. Confirma el método y los importes en el checkout de Zeno y agrega **ZENO_BINANCE_READY** como texto `true` en Cloudflare. Vuelve a desplegar. Con ventas habilitadas, Colombia conserva Wompi y añade Binance Pay por Zeno. Los demás países ven Binance Pay como medio externo y requieren una TRM vigente para precios en USD.
+5. Haz una compra y una recarga pequeñas de prueba. Comprueba la recepción en Binance, el evento en Zeno y la entrega o el saldo en GAMAZ. Una entrega que ya se acreditó no se repite aunque llegue un evento duplicado. Los cobros parciales y los pagos que lleguen después de liberar una reserva pasan a revisión.
+
+La clave de Binance que se pega en Zeno es distinta de la clave de tienda Zeno que se pega en Cloudflare. Las variables Binance de Cloudflare son opcionales para consultar el historial directamente o gestionar pedidos antiguos de la modalidad manual. No se necesita `BINANCE_COP_PER_USDT` para los nuevos cobros. No reutilices enlaces de cobro para varios pedidos.
+
+Documentación técnica: [Crear checkout](https://docs.zenobank.io/api-reference/checkouts/create-a-new-checkout) · [Consultar checkout](https://docs.zenobank.io/api-reference/checkouts/get-checkout-by-id) · [Webhooks](https://docs.zenobank.io/api-reference/webhooks).
