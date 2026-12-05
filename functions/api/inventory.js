@@ -2,7 +2,7 @@ import {all,body,expire,handle,json,requireThat,run,session} from '../../lib/cor
 import {inventoryDetail,inventoryInput} from '../../lib/inventory.js';
 
 export const onRequest=context=>handle(context,async(request,env,db)=>{
-  requireThat((await session(request,db))?.role==='admin','Sin autorización',403);
+  requireThat((await session(request,db,'admin'))?.role==='admin','Sin autorización',403);
   await expire(db);
   if(request.method==='GET'){
     const query=new URL(request.url).searchParams;

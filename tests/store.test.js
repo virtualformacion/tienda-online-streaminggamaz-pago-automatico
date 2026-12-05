@@ -284,3 +284,37 @@ test('Zeno crea un checkout único por pedido y acredita solo con confirmación 
   assert.equal(delivered.data.items[0].profiles[0].pin,'0134');
 
 });
+
+test('reactivar inventario retirado permite corregir credenciales y no duplica el perfil',async()=>{
+  const {call,sql}=setup();
+  const admin=(await call('auth',{action:'admin',password:'demo-only-admin-password'})).cookie;
+  const input={action:'add',productId:'1',email:'recovery@example.com',password:'primera-clave',
+    profiles:[{name:'1',pin:'1111'}],authorized:true};
+  const initial=await call('inventory',input,admin);
+  assert.equal(initial.status,200);
+  assert.equal((await call('inventory',{...input,password:'otra-clave'},admin)).status,409);
+  assert.equal((await call('inventory',{action:'delete',id:initial.data.id},admin)).status,200);
+  const restored=await call('inventory',{...input,password:'clave-corregida',profiles:[{name:'1',pin:'2222'}]},admin);
+  assert.equal(restored.status,200);
+  assert.equal(restored.data.id,initial.data.id);
+  const saved=await call('inventory?id='+restored.data.id,null,admin);
+  assert.equal(saved.data.password,'clave-corregida');
+  assert.equal(saved.data.profiles[0].pin,'2222');
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM inventory').get().n,1);
+});
+
+test('cliente y administración mantienen sesiones independientes en el mismo navegador',async()=>{
+  const {call}=setup();
+  const client=(await call('auth?role=customer',register)).cookie;
+  const admin=(await call('auth?role=admin',{action:'admin',password:'demo-only-admin-password'},client)).cookie;
+  assert.match(client,/^__Host-gamaz-customer=/);
+  assert.match(admin,/^__Host-gamaz-admin=/);
+  const cookies=admin+'; '+client;
+  assert.equal((await call('auth?role=customer',null,cookies)).data.role,'customer');
+  assert.equal((await call('auth?role=admin',null,cookies)).data.role,'admin');
+  assert.equal((await call('store',null,cookies)).status,200);
+  assert.equal((await call('inventory',null,cookies)).status,200);
+  assert.equal((await call('auth?role=admin',{action:'logout'},cookies)).status,200);
+  assert.equal((await call('auth?role=admin',null,cookies)).status,401);
+  assert.equal((await call('auth?role=customer',null,cookies)).status,200);
+});

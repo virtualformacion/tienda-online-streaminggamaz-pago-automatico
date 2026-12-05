@@ -2,7 +2,7 @@ import {all,handle,json,requireThat,session,run} from '../../lib/core.js';
 
 export const onRequest=context=>handle(context,async(request,env,db)=>{
   const admin=new URL(request.url).searchParams.get('admin')==='1'||request.method!=='GET';
-  if(admin) requireThat((await session(request,db))?.role==='admin','Inicia sesión como administrador',403);
+  if(admin) requireThat((await session(request,db,'admin'))?.role==='admin','Inicia sesión como administrador',403);
   if(request.method==='GET'){
     return json(await all(db,`SELECT p.id,name,category,kind,price_cop AS price,days,image,description,active,position,discount,warranty,delivery,approved,
       CASE WHEN EXISTS(SELECT 1 FROM bundle_lines WHERE bundle=p.id) THEN

@@ -4,7 +4,7 @@ import {loadBinancePayments} from './binance-history.js';
 import {all,body,expire,handle,json,now,one,requireThat,run,session,statement,wompiReady} from '../../lib/core.js';
 
 export const onRequest=context=>handle(context,async(request,env,db)=>{
-  requireThat((await session(request,db))?.role==='admin','Sin autorización',403);
+  requireThat((await session(request,db,'admin'))?.role==='admin','Sin autorización',403);
   await expire(db);
   if(request.method==='GET'){
     const offset=Math.max(0,Math.min(100000,Number.parseInt(new URL(request.url).searchParams.get('offset'),10)||0));

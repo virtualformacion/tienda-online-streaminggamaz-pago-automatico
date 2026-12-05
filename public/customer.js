@@ -88,7 +88,7 @@ const views={
   'Recargar saldo':async root=>paymentForm(root,await api('region')),
   'Mis recargas':root=>orders(root,true),
   'Mi perfil':async root=>{
-    const account=await api('auth');
+    const account=await api('auth?role=customer');
     root.append(node('p',account.name),node('p',account.email),node('p',account.phone));
     const {element,finish}=form(root,'Cambiar contraseña',async values=>{
       await api('customers',{action:'password',...values});

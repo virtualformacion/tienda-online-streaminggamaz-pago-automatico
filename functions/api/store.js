@@ -87,7 +87,7 @@ async function delivery(db,env,customer,id){
 }
 
 export const onRequest = context => handle(context, async (request,env,db)=>{
-  const customer=await session(request,db);
+  const customer=await session(request,db,'customer');
   requireThat(customer?.role==='customer','Inicia sesión como cliente',401);
   if(request.method==='GET'){
     await expire(db);

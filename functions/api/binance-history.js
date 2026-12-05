@@ -36,7 +36,7 @@ export async function loadBinancePayments(env,db){
 }
 
 export const onRequestPost=context=>handle(context,async(request,env,db)=>{
-  requireThat((await session(request,db))?.role==='admin','Sin autorización',403);
+  requireThat((await session(request,db,'admin'))?.role==='admin','Sin autorización',403);
   await body(request);
   return json(await loadBinancePayments(env,db));
 });

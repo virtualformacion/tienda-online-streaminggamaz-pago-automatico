@@ -14,11 +14,11 @@ async function password(value){
 }
 
 export const onRequest=context=>handle(context,async(request,env,db)=>{
-  const user=await session(request,db);
-  requireThat(user,'Inicia sesión',401);
+  const input=request.method==='GET'?null:await body(request);
+  const passwordChange=input?.action==='password';
+  const user=await session(request,db,passwordChange?'customer':'admin');
+  requireThat(user,passwordChange?'Inicia sesión como cliente':'Sin autorización',passwordChange?401:403);
   if(user.role==='customer'){
-    const input=await body(request);
-    requireThat(input.action==='password','Acción inválida');
     const record=await one(db,'SELECT password_hash FROM customers WHERE id=?',user.customer_id);
     const [salt,expected]=record.password_hash.split(':');
     requireThat(typeof input.current==='string'&&input.current.length<=128&&eq(await hash(input.current,salt),expected),'La contraseña actual no coincide',403);
@@ -33,7 +33,7 @@ export const onRequest=context=>handle(context,async(request,env,db)=>{
     const offset=Math.max(0,Math.min(100000,Number.parseInt(new URL(request.url).searchParams.get('offset'),10)||0));
     return json({customers:await all(db,'SELECT id,name,email,phone,blocked,created_at,balance FROM customers WHERE deleted=0 ORDER BY created_at DESC,id LIMIT 30 OFFSET ?',offset)});
   }
-  const b=await body(request);
+  const b=input;
   const id=b.action==='create'?crypto.randomUUID():b.id;
   let change;
   if(b.action==='create') change=statement(db,'INSERT INTO customers(id,name,email,phone,password_hash) VALUES(?,?,?,?,?)',id,...details(b),await password(b.password));

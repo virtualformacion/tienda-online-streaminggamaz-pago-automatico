@@ -77,6 +77,7 @@ export function pager(root,offset,length,read){
 }
 export async function dashboard(role,views,registration){
   const status=$('status'),content=$('content');
+  const authEndpoint='auth?role='+role;
   let current;
   async function select(name){
     $('view').textContent=name;
@@ -86,7 +87,7 @@ export async function dashboard(role,views,registration){
   }
   async function refresh(){
     let user;
-    try{user=await api('auth')}catch(error){if(error.status!==401) throw error}
+    try{user=await api(authEndpoint)}catch(error){if(error.status!==401) throw error}
     const ok=user?.role===role;
     $('private').hidden=!ok;
     $('auth').hidden=ok;
@@ -101,14 +102,14 @@ export async function dashboard(role,views,registration){
       submit.disabled=true;
       try{
         const data=Object.fromEntries(new FormData(event.target));
-        await api('auth',{action,...(action==='register'&&registration?registration(data):data)});
+        await api(authEndpoint,{action,...(action==='register'&&registration?registration(data):data)});
         event.target.reset();
         await refresh();
       }catch(error){status.textContent=error.message}
       finally{submit.disabled=false}
     };
   }
-  $('logout').onclick=async()=>{try{await api('auth',{action:'logout'});await refresh()}catch(error){status.textContent=error.message}};
+  $('logout').onclick=async()=>{try{await api(authEndpoint,{action:'logout'});await refresh()}catch(error){status.textContent=error.message}};
   document.querySelectorAll('[data-view]').forEach(link=>{
     link.onclick=async event=>{
       event.preventDefault();
@@ -148,11 +149,14 @@ export async function paymentForm(root,region,product=null,status=$('status')){
     return;
   }
   if(region.currency==='USD'&&!region.rate){root.append(node('p','La tasa USD requiere actualización.'));return}
-  const id=crypto.randomUUID().replaceAll('-','');
-  const balanceId=crypto.randomUUID().replaceAll('-','');
+  const references=new Map();
   async function submitPayment(data){
     try{
-      const request={action:'checkout',requestId:data.method==='balance'?balanceId:id,method:data.method,productId:product?.id,quantity:Number(data.quantity),amount:Number(data.amount),currency:region.currency,quotedTotal:quote()};
+      const quantity=Number(data.quantity),amount=Number(data.amount),total=quote();
+      const key=JSON.stringify([data.method,product?.id,quantity,amount,region.currency,total]);
+      if(!references.has(key)) references.set(key,crypto.randomUUID().replaceAll('-',''));
+      const request={action:'checkout',requestId:references.get(key),method:data.method,
+        productId:product?.id,quantity,amount,currency:region.currency,quotedTotal:total};
       const result=await api('store',request);
       if(result.binance){binanceInstructions(root,result);return}
       if(result.redirect){location.assign(result.redirect);return}
