@@ -117,6 +117,14 @@ async function inventory(root,offset=0){
   root.replaceChildren();
   const add=node('details');
   add.append(node('summary','Agregar inventario'));
+  const subjectList=node('div');
+  add.append(button('Ver asuntos del portal de códigos',async()=>{
+    const {subjects}=await api('portal-subjects');
+    const list=node('ul');
+    for(const subject of subjects) list.append(node('li',subject));
+    subjectList.replaceChildren(subjects.length?list:node('p','El portal no tiene asuntos registrados.'));
+  }),subjectList);
+
   if(result.products.length) inventoryForm(add,result.products,async values=>{await api('inventory',values);await inventory(root,offset);root.prepend(node('p','Inventario agregado correctamente.'))});
   root.append(add);
   const counts=node('details');
