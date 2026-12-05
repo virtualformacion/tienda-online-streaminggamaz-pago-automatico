@@ -2,6 +2,9 @@ import {$,api,button,dashboard,date,field,form,money,node,pager,stateNames} from
 
 async function customerActivity(root,id,offset=0){
   const {orders,services}=await api('customers?id='+encodeURIComponent(id)+'&offset='+offset);
+  if(!Array.isArray(orders)||!Array.isArray(services)){
+    throw Error('No se pudo cargar el historial del cliente. Verifica que la API de clientes esté actualizada.');
+  }
   root.replaceChildren(node('h4','Servicios activos'));
   if(!services.length) root.append(node('p','No hay servicios activos en esta página.'));
   for(const item of services){
