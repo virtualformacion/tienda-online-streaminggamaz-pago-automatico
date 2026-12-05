@@ -92,7 +92,8 @@ function inventoryForm(root,products,save,prior=null,record=null){
     });
     await save({
       action:prior?'edit':'add',id:prior?.id,productId:values.productId,service:values.service,
-      email:values.email,password:values.password,code:values.code,profiles,authorized:values.authorized==='on'
+      email:values.email,password:values.password,code:values.code,profiles,authorized:values.authorized==='on',
+      portalSubjectPreferences:portalToggle.checked?[...selectedSubjects]:null
     });
   });
   if(!prior) field(element,'productId','Servicio',{choices:products.map(p=>[p.id,p.name])});
@@ -109,6 +110,34 @@ function inventoryForm(root,products,save,prior=null,record=null){
   field(element,'password','Contraseña de la cuenta',{type:'password',required:false,value:record?.password,autocomplete:'off'});
   field(element,'code','Código de producto',{required:false,value:record?.code,autocomplete:'off'});
   field(element,'profiles','Perfiles, uno por línea. Nombre | PIN',{multiline:true,required:false,value:record?.profiles.map(p=>p.name+' | '+p.pin).join('\n')});
+  const selectedSubjects=new Set(record?.portalSubjectPreferences||[]);
+  const portalToggle=field(element,'portalPreferences','Configurar asuntos para el acceso al portal de códigos',{type:'checkbox'});
+  const subjectPicker=node('details');
+  const subjectList=node('div');
+  portalToggle.checked=Boolean(record?.portalSubjectPreferences);
+  subjectPicker.hidden=!portalToggle.checked;
+  portalToggle.onchange=()=>{subjectPicker.hidden=!portalToggle.checked};
+  subjectPicker.append(node('summary','Seleccionar asuntos'),
+    node('small','La selección se guarda en inventario. El alta automática de usuarios está pendiente.'),subjectList);
+  subjectPicker.ontoggle=async()=>{
+    if(!subjectPicker.open) return;
+    subjectList.textContent='Consultando el portal…';
+    try{
+      const {subjects}=await api('portal-subjects');
+      subjectList.replaceChildren();
+      for(const subject of new Set([...subjects,...selectedSubjects])){
+        const label=node('label');
+        const checkbox=node('input');
+        checkbox.type='checkbox';
+        checkbox.checked=selectedSubjects.has(subject);
+        checkbox.onchange=()=>{if(checkbox.checked) selectedSubjects.add(subject);else selectedSubjects.delete(subject)};
+        label.append(checkbox,document.createTextNode(' '+subject+(subjects.includes(subject)?'':' (ya no figura en el portal)')));
+        subjectList.append(label);
+      }
+      if(!subjectList.childNodes.length) subjectList.textContent='El portal no tiene asuntos registrados.';
+    }catch(error){subjectList.textContent=error.message}
+  };
+  element.append(subjectPicker);
   field(element,'authorized','Confirmo que puedo comercializar este servicio',{type:'checkbox'});
   finish();
 }
@@ -117,14 +146,6 @@ async function inventory(root,offset=0){
   root.replaceChildren();
   const add=node('details');
   add.append(node('summary','Agregar inventario'));
-  const subjectList=node('div');
-  add.append(button('Ver asuntos del portal de códigos',async()=>{
-    const {subjects}=await api('portal-subjects');
-    const list=node('ul');
-    for(const subject of subjects) list.append(node('li',subject));
-    subjectList.replaceChildren(subjects.length?list:node('p','El portal no tiene asuntos registrados.'));
-  }),subjectList);
-
   if(result.products.length) inventoryForm(add,result.products,async values=>{await api('inventory',values);await inventory(root,offset);root.prepend(node('p','Inventario agregado correctamente.'))});
   root.append(add);
   const counts=node('details');

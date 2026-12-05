@@ -290,7 +290,9 @@ test('reactivar inventario retirado permite corregir credenciales y no duplica e
   const admin=(await call('auth',{action:'admin',password:'demo-only-admin-password'})).cookie;
   const input={action:'add',productId:'1',email:'recovery@example.com',password:'primera-clave',
     profiles:[{name:'1',pin:'1111'}],authorized:true};
-  const initial=await call('inventory',input,admin);
+  const initial=await call('inventory',{...input,portalSubjectPreferences:['Aviso de prueba','Aviso de prueba']},admin);
+  const original=await call('inventory?id='+initial.data.id,null,admin);
+  assert.deepEqual(original.data.portalSubjectPreferences,['Aviso de prueba']);
   assert.equal(initial.status,200);
   assert.equal((await call('inventory',{...input,password:'otra-clave'},admin)).status,409);
   assert.equal((await call('inventory',{action:'delete',id:initial.data.id},admin)).status,200);
@@ -299,6 +301,7 @@ test('reactivar inventario retirado permite corregir credenciales y no duplica e
   assert.equal(restored.data.id,initial.data.id);
   const saved=await call('inventory?id='+restored.data.id,null,admin);
   assert.equal(saved.data.password,'clave-corregida');
+  assert.equal(saved.data.portalSubjectPreferences,null);
   assert.equal(saved.data.profiles[0].pin,'2222');
   assert.equal(sql.prepare('SELECT count(*) AS n FROM inventory').get().n,1);
 });
@@ -362,6 +365,11 @@ test('administración puede buscar clientes y ver compras y servicios activos si
   assert.equal(paid.status,200);
   assert.equal((await call('customers?id='+id,null,client)).status,403);
   const history=await call('customers?id='+id,null,admin);
+  const request={action:'history',id,offset:0};
+  assert.deepEqual((await call('customers',request,admin)).data,history.data);
+  assert.equal((await call('customers',request,client)).status,403);
+  assert.deepEqual((await call('customers',{...request,offset:30},admin)).data,{orders:[],services:[]});
+
   assert.equal(history.data.orders[0].id,paid.data.id);
   assert.equal(history.data.services[0].profile,'Perfil 1');
   assert.doesNotMatch(JSON.stringify(history.data),/hidden-inventory-secret|password_hash|stock-admin@example/);
