@@ -1,8 +1,30 @@
 import {$,api,button,dashboard,date,field,form,money,node,pager,stateNames} from './ui.js';
 
-async function customers(root,offset=0){
-  const result=await api('customers?offset='+offset);
+async function customerActivity(root,id,offset=0){
+  const {orders,services}=await api('customers?id='+encodeURIComponent(id)+'&offset='+offset);
+  root.replaceChildren(node('h4','Servicios activos'));
+  if(!services.length) root.append(node('p','No hay servicios activos en esta página.'));
+  for(const item of services){
+    const expiration=new Date(item.expires_at.replace(' ','T')+'Z').getTime()/1000;
+    root.append(node('p',[item.product,item.profile,'Vence '+date(expiration),'Pedido '+item.order_id].filter(Boolean).join(' · ')));
+  }
+  root.append(node('h4','Compras de los últimos 35 días'));
+  if(!orders.length) root.append(node('p','No hay compras en esta página.'));
+  for(const order of orders){
+    root.append(node('p',[order.name,order.quantity+' unidades',stateNames[order.state],
+      money(order.unit_amount*order.quantity,order.currency),date(order.paid_at||order.created),order.id].join(' · ')));
+  }
+  pager(root,offset,Math.max(orders.length,services.length),next=>customerActivity(root,id,next));
+}
+
+async function customers(root,offset=0,term=''){
+  const result=await api('customers?offset='+offset+'&q='+encodeURIComponent(term));
   root.replaceChildren();
+  const search=form(root,'Buscar clientes',values=>customers(root,0,values.search));
+  field(search.element,'search','Buscar por nombre, correo o teléfono',{value:term,required:false,maxLength:120});
+  search.finish();
+  if(term) root.append(button('Limpiar búsqueda',()=>customers(root)));
+  if(!result.customers.length) root.append(node('p','No se encontraron clientes.'));
   const create=form(root,'Crear cliente',async values=>{
     await api('customers',{action:'create',...values});
     await customers(root);
@@ -15,8 +37,18 @@ async function customers(root,offset=0){
   for(const customer of result.customers){
     const row=node('section');
     row.append(node('h3',customer.name),node('p',(customer.blocked?'Bloqueado':'Activo')+' · '+money(customer.balance*100,'COP')));
+    const activity=node('details');
+    const activityContent=node('div');
+    activity.append(node('summary','Ver compras y servicios activos'),activityContent);
+    activity.ontoggle=async()=>{
+      if(!activity.open) return;
+      activityContent.textContent='Cargando…';
+      try{await customerActivity(activityContent,customer.id)}
+      catch(error){activityContent.textContent=error.message}
+    };
+    row.append(activity);
     const edit=form(row,'Guardar datos',async values=>{
-      await api('customers',{action:'edit',id:customer.id,...values});await customers(root,offset);
+      await api('customers',{action:'edit',id:customer.id,...values});await customers(root,offset,term);
     });
     for(const [key,label,type] of [['name','Nombre','text'],['email','Correo','email'],['phone','Teléfono con prefijo','tel']]){
       field(edit.element,key,label,{value:customer[key],type});
@@ -25,28 +57,28 @@ async function customers(root,offset=0){
     const reset=form(row,'Restablecer contraseña',async values=>{
       if(!confirm('¿Restablecer la contraseña y cerrar las sesiones de este cliente?')) return;
       await api('customers',{action:'reset',id:customer.id,...values});
-      await customers(root,offset);
+      await customers(root,offset,term);
     });
     field(reset.element,'password','Nueva contraseña',{type:'password',minLength:12,maxLength:128,autocomplete:'new-password'});
     reset.finish();
     const adjustment=form(row,'Registrar ajuste de saldo',async values=>{
       if(!confirm('¿Aplicar este ajuste al saldo del cliente?')) return;
       await api('operations',{action:'adjust',id:customer.id,amount:Number(values.amount),reference:values.reference});
-      await customers(root,offset);
+      await customers(root,offset,term);
     });
     field(adjustment.element,'amount','Ajuste en COP (negativo para descontar)',{type:'number',step:1});
     field(adjustment.element,'reference','Referencia única del ajuste',{minLength:4,maxLength:100});
     adjustment.finish();
     row.append(button(customer.blocked?'Desbloquear':'Bloquear',async()=>{
       await api('customers',{action:customer.blocked?'unblock':'block',id:customer.id});
-      await customers(root,offset);
+      await customers(root,offset,term);
     }),button('Eliminar cliente',async()=>{
       if(!confirm('¿Eliminar los datos de la cuenta? Verifica antes el saldo, los servicios vigentes y los pedidos abiertos.')) return;
-      await api('customers',{action:'delete',id:customer.id,confirmed:true});await customers(root,offset);
+      await api('customers',{action:'delete',id:customer.id,confirmed:true});await customers(root,offset,term);
     }));
     root.append(row);
   }
-  pager(root,offset,result.customers.length,next=>customers(root,next));
+  pager(root,offset,result.customers.length,next=>customers(root,next,term));
 }
 
 function inventoryForm(root,products,save,prior=null,record=null){
@@ -119,6 +151,19 @@ async function orderList(root,kind,offset=0){
     const row=node('section');
     row.append(node('h3',order.name),node('p',[order.buyer,date(order.created),stateNames[order.state],money(order.unit_amount*order.quantity,order.currency)].join(' · ')),
       node('small','Referencia '+order.id),node('p',order.receipts||''));
+    if(kind==='purchases'){
+      const details=node('div');
+      row.append(button('Ver detalle de venta',async()=>{
+        const {sale,items}=await api('operations?sale='+encodeURIComponent(order.id));
+        details.replaceChildren(node('p',[sale.email,sale.phone].filter(Boolean).join(' · ')));
+        if(sale.paid_at) details.append(node('p','Pago confirmado · '+date(sale.paid_at)));
+        for(const item of items){
+          details.append(node('p',[item.name,item.profile,item.active?'Activo':'Inactivo',
+            item.expires_at?'Vencimiento '+date(item.expires_at):null].filter(Boolean).join(' · ')));
+        }
+        if(!items.length) details.append(node('p','Sin unidades entregadas registradas.'));
+      }),details);
+    }
     if(order.method==='binance'&&order.state==='pending'&&order.binance_tx){
       row.append(node('p','Binance Pay · '+(order.binance_amount/100).toFixed(2)+' USDT · '+order.binance_tx),
         button('Confirmar abono Binance',async()=>{
