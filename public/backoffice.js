@@ -86,10 +86,11 @@ async function customers(root,offset=0,term=''){
 
 function inventoryForm(root,products,save,prior=null,record=null){
   const {element,finish}=form(root,prior?'Guardar inventario':'Agregar inventario',async(values)=>{
-    const profiles=(values.profiles||'').split('\n').filter(line=>line.trim()).map(line=>{
-      const [name,...pin]=line.split('|');
-      return {name,pin:pin.join('|').trim()};
-    });
+    const kind=productKind();
+    const profiles=(kind==='other'?[]:kind==='profile'?profileRows.slice(0,1):profileRows)
+      .map(({name,pin})=>({name:name.value.trim(),pin:pin.value.trim()}))
+      .filter(profile=>profile.name||profile.pin);
+    if(profiles.some(profile=>!profile.name)) throw Error('Escribe el nombre de cada perfil que tenga PIN.');
     await save({
       action:prior?'edit':'add',id:prior?.id,productId:values.productId,service:values.service,
       email:values.email,password:values.password,code:values.code,profiles,authorized:values.authorized==='on',
@@ -104,12 +105,38 @@ function inventoryForm(root,products,save,prior=null,record=null){
     platform.parentElement.hidden=!custom;
     platform.required=custom;
   }
-  if(selection) selection.onchange=displayPlatform;
-  displayPlatform();
   field(element,'email','Correo',{type:'email',required:false,value:record?.email});
   field(element,'password','Contraseña de la cuenta',{type:'password',required:false,value:record?.password,autocomplete:'off'});
   field(element,'code','Código de producto',{required:false,value:record?.code,autocomplete:'off'});
-  field(element,'profiles','Perfiles, uno por línea. Nombre | PIN',{multiline:true,required:false,value:record?.profiles.map(p=>p.name+' | '+p.pin).join('\n')});
+  const profileFields=node('fieldset');
+  profileFields.append(node('legend','Perfiles'));
+  const profileRows=[];
+  const addProfile=button('Agregar otro perfil',()=>appendProfile());
+  function productKind(){
+    return products.find(product=>product.id===(prior?.product_id||selection?.value))?.kind;
+  }
+  function showProfiles(){
+    const kind=productKind();
+    profileFields.hidden=kind==='other';
+    addProfile.hidden=kind!=='full'||profileRows.length>=20;
+    for(const [index,row] of profileRows.entries()){
+      row.wrapper.hidden=kind==='profile'&&index>0;
+      row.name.required=kind==='profile'&&index===0;
+    }
+  }
+  function appendProfile(profile={}){
+    const wrapper=node('div');
+    const name=field(wrapper,'profileName','Nombre del perfil',{value:profile.name,required:false,maxLength:80});
+    const pin=field(wrapper,'profilePin','PIN',{value:profile.pin,required:false,maxLength:32,autocomplete:'off'});
+    profileRows.push({wrapper,name,pin});
+    profileFields.insertBefore(wrapper,addProfile);
+    showProfiles();
+  }
+  profileFields.append(addProfile);
+  element.append(profileFields);
+  for(const profile of record?.profiles?.length?record.profiles:[{}]) appendProfile(profile);
+  if(selection) selection.onchange=()=>{displayPlatform();showProfiles()};
+  displayPlatform();
   const selectedSubjects=new Set(record?.portalSubjectPreferences||[]);
   const portalToggle=field(element,'portalPreferences','Configurar asuntos para el acceso al portal de códigos',{type:'checkbox',required:false});
   const subjectPicker=node('details');
