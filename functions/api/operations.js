@@ -27,7 +27,7 @@ export const onRequest=context=>handle(context,async(request,env,db)=>{
       one(db,'SELECT * FROM settings WHERE id=1'),
       all(db,`SELECT o.id,o.name,o.state,o.cop,o.currency,o.unit_amount,o.quantity,CASE WHEN o.zeno_order=1 THEN 'zeno' WHEN o.binance_amount IS NOT NULL THEN 'binance' ELSE o.method END AS method,o.binance_tx,o.binance_amount,o.created,o.product_id,c.name AS buyer,
         (SELECT group_concat(r.tx||' · '||r.status||' · '||r.gross||' '||r.currency,' | ') FROM receipts r WHERE r.order_id=o.id) AS receipts
-        FROM orders o JOIN customers c ON c.id=o.customer_id WHERE coalesce(o.paid_at,o.created)>unixepoch()-35*86400 ${filter}
+        FROM orders o JOIN customers c ON c.id=o.customer_id WHERE coalesce(o.paid_at,o.created)>unixepoch()-(CASE WHEN o.product_id IS NULL THEN 90 ELSE 35 END)*86400 ${filter}
         ORDER BY o.created DESC,o.id LIMIT 30 OFFSET ?`,offset),
       one(db,`SELECT count(*) AS quantity,coalesce(sum(cop),0) AS sales FROM orders WHERE state='paid' AND product_id IS NOT NULL`),
       one(db,'SELECT coalesce(sum(balance),0) AS cop FROM customers')

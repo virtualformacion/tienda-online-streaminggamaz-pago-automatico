@@ -382,3 +382,27 @@ test('administración puede buscar clientes y ver compras y servicios activos si
   assert.equal(detail.data.items[0].active,1);
   assert.doesNotMatch(JSON.stringify(detail.data),/hidden-inventory-secret|password_hash|stock-admin@example/);
 });
+
+test('mantenimiento elimina compras cerradas, conserva pagos duplicados y respeta 90 días de saldo',async()=>{
+  const {db,sql,call}=setup();
+  await call('auth',register);
+  const buyer=sql.prepare('SELECT id FROM customers').get().id;
+  const insert=sql.prepare(`INSERT INTO orders(id,customer_id,product_id,name,quantity,unit_amount,cop,currency,days,warranty,delivery,method,state,created,deadline,paid_at)
+    VALUES(?,?,?,'Prueba',1,1,1,'COP',0,'','','wompi',?,unixepoch()-?*86400,unixepoch()-1,CASE WHEN ?='paid' THEN unixepoch()-?*86400 END)`);
+  for(const [id,product,state,days] of [['expired','1','expired',36],['sale','1','paid',36],
+      ['recent','1','paid',34],['review','1','review',95],['topup',null,'paid',89],['old-topup',null,'paid',91]]){
+    insert.run(id,buyer,null,state,days,state,days);
+    sql.prepare('UPDATE orders SET product_id=? WHERE id=?').run(product,id);
+  }
+  sql.exec(`INSERT INTO receipts VALUES('wompi','paid-reference','sale',1,'COP','APPROVED');
+    UPDATE customers SET balance=5000;
+    INSERT INTO ledger(customer_id,order_id,cop,reason,created) SELECT id,'sale',-1,'compra',unixepoch()-36*86400 FROM customers;
+    INSERT INTO ledger(customer_id,order_id,cop,reason,created) SELECT id,'old-topup',1,'recarga',unixepoch()-91*86400 FROM customers;`);
+  await maintenance(db);
+  await maintenance(db);
+  assert.deepEqual(sql.prepare('SELECT id FROM orders ORDER BY id').all().map(row=>row.id),['recent','review','topup']);
+  assert.equal(sql.prepare('SELECT balance FROM customers').get().balance,5000);
+  assert.equal(sql.prepare('SELECT archived_order_id FROM ledger').get().archived_order_id,'sale');
+  assert.throws(()=>sql.exec("INSERT INTO receipts VALUES('wompi','paid-reference','recent',1,'COP','APPROVED')"),/already processed/);
+  assert.throws(()=>insert.run('sale',buyer,'1','paid',36,'paid',36),/already processed/);
+});
