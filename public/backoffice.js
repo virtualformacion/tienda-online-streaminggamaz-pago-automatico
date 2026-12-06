@@ -111,7 +111,7 @@ function inventoryForm(root,products,save,prior=null,record=null){
   field(element,'code','Código de producto',{required:false,value:record?.code,autocomplete:'off'});
   field(element,'profiles','Perfiles, uno por línea. Nombre | PIN',{multiline:true,required:false,value:record?.profiles.map(p=>p.name+' | '+p.pin).join('\n')});
   const selectedSubjects=new Set(record?.portalSubjectPreferences||[]);
-  const portalToggle=field(element,'portalPreferences','Configurar asuntos para el acceso al portal de códigos',{type:'checkbox'});
+  const portalToggle=field(element,'portalPreferences','Configurar asuntos para el acceso al portal de códigos',{type:'checkbox',required:false});
   const subjectPicker=node('details');
   const subjectList=node('div');
   portalToggle.checked=Boolean(record?.portalSubjectPreferences);
