@@ -160,6 +160,25 @@ async function inventory(root,offset=0){
     const items=[item.profile,{available:'Disponible',reserved:'Reservado',sold:'Vendido'}[item.state],item.buyer,item.order_id,item.sold_at,item.expires_at];
     row.append(node('h3',item.product),node('p',items.filter(Boolean).join(' · ')));
     if(item.state==='available'){
+      const preview=node('div');
+      const reveal=button('Ver correo y PIN',async()=>{
+        if(!preview.hidden){
+          preview.replaceChildren();
+          preview.hidden=true;
+          reveal.textContent='Ver correo y PIN';
+          return;
+        }
+        const record=await api('inventory?id='+encodeURIComponent(item.id));
+        preview.replaceChildren(node('p',record.email?'Correo: '+record.email:'Sin correo registrado'));
+        for(const profile of record.profiles){
+          preview.append(node('p',profile.name+(profile.pin?' · PIN: '+profile.pin:' · Sin PIN')));
+        }
+        if(!record.profiles.length) preview.append(node('p','Sin perfiles registrados'));
+        preview.hidden=false;
+        reveal.textContent='Ocultar correo y PIN';
+      });
+      preview.hidden=true;
+      row.append(reveal,preview);
       const details=node('div');
       row.append(button('Editar',async()=>{
         const record=await api('inventory?id='+encodeURIComponent(item.id));
