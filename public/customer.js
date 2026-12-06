@@ -56,7 +56,18 @@ async function orders(root,topups,offset=0){
         if(!result.items.length) lines.push('La vigencia de la entrega terminó.');
         lines.push(result.warranty);
         const text=lines.filter(Boolean).join('\n');
-        details.replaceChildren(node('pre',text),button('Copiar entrega',()=>navigator.clipboard.writeText(text)));
+        details.replaceChildren(node('pre',text));
+        let copyText=text;
+        if(result.items.length){
+          const url=$('code-consultation').href;
+          const link=node('a',url);
+          link.href=url;
+          const consultation=node('p','Consulta de códigos: ');
+          consultation.append(link);
+          details.append(consultation);
+          copyText+='\nConsulta de códigos: '+url;
+        }
+        details.append(button('Copiar entrega',()=>navigator.clipboard.writeText(copyText)));
       }),details);
     }
     root.append(row);
