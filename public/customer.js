@@ -107,14 +107,27 @@ const views={
     const checkout=node('div');
     for(const product of available){
       const entry=node('article');
-      entry.append(node('h3',product.name),node('p',product.stock+' disponibles'+(product.reserved?' · '+product.reserved+' en espera de pago':'')));
+      entry.className='service-card';
+      const image=node('img');
+      image.src=product.image||'logo.jpg';
+      image.alt='';
+      image.loading='lazy';
+      const summary=node('div');
+      const price=Math.round(product.price*(100-product.discount)/100);
+      const minor=region.currency==='COP'?price*100:region.currency==='USD'&&region.rate
+        ?Math.round(price*10000/Math.round(region.rate*100)):0;
+      const priceLine=node('strong',minor?money(minor,region.currency):'Precio pendiente');
+      priceLine.className='service-price';
+      summary.append(node('h3',product.name),priceLine,
+        node('p',product.stock+' disponibles'+(product.reserved?' · '+product.reserved+' en espera de pago':'')));
       const buy=button('Comprar',async()=>{
         checkout.replaceChildren(node('h3',product.name));
         await paymentForm(checkout,region,product);
         checkout.scrollIntoView({block:'nearest'});
       });
-      buy.disabled=!product.stock;
-      entry.append(buy);
+      buy.disabled=!product.stock||!minor;
+      summary.append(buy);
+      entry.append(image,summary);
       root.append(entry);
     }
     root.append(checkout);
