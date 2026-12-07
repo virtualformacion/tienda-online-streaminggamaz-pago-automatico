@@ -1,3 +1,4 @@
+import {addToCart,showCart} from './cart.js';
 import {$,api,binanceInstructions,button,dashboard,date,field,form,money,node,pager,paymentForm,stateNames} from './ui.js';
 
 const desiredProduct=new URL(location.href).searchParams.get('comprar');
@@ -127,12 +128,14 @@ const views={
       });
       buy.disabled=!product.stock||!minor;
       summary.append(buy);
+      if(product.stock>0) summary.append(addToCart(product));
       entry.append(image,summary);
       root.append(entry);
     }
     root.append(checkout);
     if(selected) await paymentForm(checkout,region,selected);
   },
+  'Carrito':showCart,
   'Mis compras':root=>orders(root,false),
   'Mi saldo':async root=>{
     const balance=await formattedBalance();

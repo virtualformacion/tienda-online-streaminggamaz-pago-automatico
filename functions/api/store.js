@@ -1,6 +1,27 @@
 import {zenoLink,zenoReady} from '../../lib/zeno.js';
 import {all,body,countryOf,digest,expire,handle,json,now,one,requireThat,run,session,usdCents,validRate,vault,wompiReady} from '../../lib/core.js';
 
+async function quoteCart(db,items,currency,rate){
+  requireThat(Array.isArray(items)&&items.length>=1&&items.length<=20&&items.every(item=>
+    item&&typeof item.id==='string'&&/^[a-zA-Z0-9-]{1,80}$/.test(item.id)&&
+    Number.isSafeInteger(item.quantity)&&item.quantity>=1&&item.quantity<=50)&&
+    new Set(items.map(item=>item.id)).size===items.length,'Carrito inválido');
+  const products=await all(db,`SELECT * FROM products WHERE active=1 AND approved=1
+    AND id IN (SELECT value FROM json_each(?))`,JSON.stringify(items.map(item=>item.id)));
+  const lines=items.map(item=>{
+    const product=products.find(row=>row.id===item.id);
+    requireThat(product,'Un servicio del carrito ya no está disponible',409);
+    const copUnit=Math.round(product.price_cop*(100-product.discount)/100);
+    const minor=currency==='COP'?copUnit*100:usdCents(copUnit,rate);
+    requireThat(copUnit>0&&minor>=1,'Precio no disponible para '+product.name,409);
+    return {id:item.id,quantity:item.quantity,days:product.days,name:product.name,warranty:product.warranty,delivery:product.delivery,copUnit,minor};
+  });
+  const cop=lines.reduce((sum,line)=>sum+line.copUnit*line.quantity,0);
+  const total=lines.reduce((sum,line)=>sum+line.minor*line.quantity,0);
+  requireThat(cop<=1000000000,'Importe del carrito demasiado alto');
+  return {lines,cop,total};
+}
+
 async function checkout(request,env,db,customer,input){
   const country=countryOf(request);
   requireThat(country,'No se pudo identificar tu país',409);
@@ -8,41 +29,56 @@ async function checkout(request,env,db,customer,input){
   requireThat(settings.sales&&/^[a-f0-9]{64}$/i.test(env.INVENTORY_KEY||''),'Compras y recargas desactivadas',409);
   const currency=country==='CO'?'COP':'USD';
   requireThat(currency==='COP'||validRate(settings),'Tasa USD pendiente de actualización',409);
-  const {method,productId,requestId}=input;
+  const {method,requestId}=input;
+  const cart=input.action==='checkoutCart';
+  const productId=cart?input.items?.[0]?.id:input.productId;
   const binance=method==='binance';
   const databaseMethod=binance?'wompi':method;
   requireThat(/^[a-f0-9]{32}$/.test(requestId||''),'Referencia de solicitud inválida');
   requireThat(method==='balance'||(method==='wompi'&&currency==='COP'&&wompiReady(env))||(binance&&zenoReady(env)),'Método no disponible');
   const found=await one(db,'SELECT * FROM orders WHERE id=?',requestId);
   if(found){
-    requireThat(found.customer_id===customer.customer_id && found.method===databaseMethod && Boolean(found.zeno_order)===binance && !found.binance_amount && found.product_id===(productId||null),'Referencia en uso',409);
+    requireThat(found.customer_id===customer.customer_id && found.method===databaseMethod && Boolean(found.zeno_order)===binance && !found.binance_amount && found.product_id===(productId||null) && matchesCart(found,input,cart),'Referencia en uso',409);
     return paymentLink(request,env,db,found);
   }
-  const product=productId ? await one(db,'SELECT * FROM products WHERE id=? AND active=1 AND approved=1',productId):null;
-  requireThat(!productId||product,'Servicio no disponible',404);
-  requireThat(product||method!=='balance','Selecciona un servicio');
+  const basket=cart?await quoteCart(db,input.items,currency,settings.rate):null;
+  const product=!cart&&productId ? await one(db,'SELECT * FROM products WHERE id=? AND active=1 AND approved=1',productId):null;
+  requireThat(cart||!productId||product,'Servicio no disponible',404);
+  requireThat(cart||product||method!=='balance','Selecciona un servicio');
   const quantity=product?input.quantity:1;
-  const copUnit=product?Math.round(product.price_cop*(100-product.discount)/100):input.amount;
+  const copUnit=basket?basket.cop:product?Math.round(product.price_cop*(100-product.discount)/100):input.amount;
   const cop=copUnit*quantity;
   requireThat(Number.isSafeInteger(quantity)&&quantity>0&&Number.isSafeInteger(copUnit)&&copUnit>0&&Number.isSafeInteger(cop)&&cop<=1000000000,'Cantidad o importe inválido');
-  const unitAmount=currency==='COP'?copUnit*100:usdCents(copUnit,settings.rate);
+  const unitAmount=basket?basket.total:currency==='COP'?copUnit*100:usdCents(copUnit,settings.rate);
   requireThat(unitAmount>=1,'Importe por debajo del mínimo de la moneda');
-  if(input.quotedTotal!==undefined) requireThat(input.currency===currency&&input.quotedTotal===quantity*unitAmount,'El precio o la región cambió. Actualiza la página antes de continuar.',409);
+  if(cart||input.quotedTotal!==undefined) requireThat(input.currency===currency&&input.quotedTotal===quantity*unitAmount,'El precio o la región cambió. Actualiza la página antes de continuar.',409);
   if(method==='wompi') requireThat(cop>=2000,'Importe mínimo de la tienda para Wompi: 2.000 COP');
   await expire(db);
   try{
-    await run(db,`INSERT INTO orders(id,customer_id,product_id,name,quantity,unit_amount,cop,currency,rate,rate_source,rate_at,days,warranty,delivery,method,deadline,zeno_order)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,requestId,customer.customer_id,product?.id??null,product?.name??'Recarga de saldo',quantity,unitAmount,cop,currency,
-      validRate(settings)?settings.rate:null,validRate(settings)?settings.rate_source:null,validRate(settings)?settings.rate_at:null,product?.days??0,product?.warranty??'',product?.delivery??'',databaseMethod,now()+(binance?2100:1800),Number(binance));
+    await run(db,`INSERT INTO orders(id,customer_id,product_id,name,quantity,unit_amount,cop,currency,rate,rate_source,rate_at,days,warranty,delivery,method,deadline,zeno_order,cart_lines)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,requestId,customer.customer_id,productId||null,basket?'Compra del carrito':product?.name??'Recarga de saldo',quantity,unitAmount,cop,currency,
+      validRate(settings)?settings.rate:null,validRate(settings)?settings.rate_source:null,validRate(settings)?settings.rate_at:null,product?.days??0,basket?cartNotes(basket.lines,'warranty'):product?.warranty??'',basket?cartNotes(basket.lines,'delivery'):product?.delivery??'',databaseMethod,now()+(binance?2100:1800),Number(binance),basket?JSON.stringify(basket.lines.map(({id,quantity,days})=>({id,quantity,days}))):null);
   }catch(error){
     if(String(error).includes('too many pending')) requireThat(false,'Tienes cinco pedidos pendientes. Revisa tu historial antes de crear otro.',409);
-    if(String(error).includes('insufficient stock')||String(error).includes('account conflict')) requireThat(false,'Existencias insuficientes',409);
+    if(String(error).includes('insufficient stock')||String(error).includes('account conflict')) requireThat(false,cart?'No hay existencias suficientes para todos los productos del carrito. Revisa las cantidades y los combos.':'Existencias insuficientes',409);
     if(String(error).includes('insufficient balance')) requireThat(false,'Saldo insuficiente',409);
     const simultaneous=await one(db,'SELECT * FROM orders WHERE id=? AND customer_id=? AND method=? AND product_id IS ? AND zeno_order=? AND binance_amount IS NULL',requestId,customer.customer_id,databaseMethod,productId||null,Number(binance));
-    if(simultaneous) return paymentLink(request,env,db,simultaneous);
+    if(simultaneous&&matchesCart(simultaneous,input,cart)) return paymentLink(request,env,db,simultaneous);
     throw error;
   }
   return paymentLink(request,env,db,await one(db,'SELECT * FROM orders WHERE id=?',requestId),true);
+}
+
+function matchesCart(order,input,cart){
+  if(!cart) return order.cart_lines==null;
+  return Boolean(order.cart_lines)&&Array.isArray(input.items)&&order.currency===input.currency&&
+    order.unit_amount===input.quotedTotal&&
+    JSON.stringify(JSON.parse(order.cart_lines).map(({id,quantity})=>[id,quantity]))===
+      JSON.stringify(input.items.map(item=>[item?.id,item?.quantity]));
+}
+
+function cartNotes(lines,key){
+  return lines.filter(line=>line[key]).map(line=>line.name+'\n'+line[key]).join('\n\n');
 }
 
 async function paymentLink(request,env,db,order,create=false){
@@ -113,6 +149,6 @@ export const onRequest = context => handle(context, async (request,env,db)=>{
     requireThat(order,'Pedido no encontrado',404);
     return paymentLink(request,env,db,order);
   }
-  requireThat(input.action==='checkout','Acción desconocida');
+  requireThat(['checkout','checkoutCart'].includes(input.action),'Acción desconocida');
   return checkout(request,env,db,customer,input);
 });

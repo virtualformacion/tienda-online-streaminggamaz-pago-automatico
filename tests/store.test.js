@@ -282,6 +282,23 @@ test('Zeno crea un checkout único por pedido y acredita solo con confirmación 
   const delivered=await call('store?delivery='+repurchase.data.id,null,customer);
   assert.equal(delivered.status,200);
   assert.equal(delivered.data.items[0].profiles[0].pin,'0134');
+  await stockCart(call,sql,admin);
+  const cartId=requestId();
+  const cart=await call('store',{action:'checkoutCart',method:'binance',requestId:cartId,
+    currency:'COP',quotedTotal:800000,items:[{id:'6',quantity:1},{id:'1',quantity:1}]},customer);
+  assert.equal(cart.status,200,JSON.stringify(cart.data));
+  const cartCheckout=checkouts.get('ch_mock5');
+  assert.equal(cartCheckout.orderId,cartId);
+  assert.equal(cartCheckout.items.length,1);
+  assert.equal(cartCheckout.items[0].unitPrice,'8000.00');
+  assert.equal((await call('store?delivery='+cartId,null,customer)).status,404);
+  cartCheckout.status='COMPLETED';
+  cartCheckout.paidAmount='8000.00';
+  assert.equal((await notify(cartCheckout)).status,200);
+  assert.equal((await notify(cartCheckout)).status,200);
+  assert.equal((await call('store?delivery='+cartId,null,customer)).data.items.length,4);
+  assert.equal((await call('store',null,customer)).data.balance,8000);
+
 
 });
 
@@ -405,4 +422,64 @@ test('mantenimiento elimina compras cerradas, conserva pagos duplicados y respet
   assert.equal(sql.prepare('SELECT archived_order_id FROM ledger').get().archived_order_id,'sale');
   assert.throws(()=>sql.exec("INSERT INTO receipts VALUES('wompi','paid-reference','recent',1,'COP','APPROVED')"),/already processed/);
   assert.throws(()=>insert.run('sale',buyer,'1','paid',36,'paid',36),/already processed/);
+});
+
+test('carrito reserva varios servicios, cobra una vez y respeta moneda y vigencia',async()=>{
+  const {call,sql}=setup();
+  const user=(await call('auth',register)).cookie;
+  const admin=(await call('auth',{action:'admin',password:'demo-only-admin-password'})).cookie;
+  sql.exec("UPDATE settings SET sales=1,rate=4000,rate_at=unixepoch(); UPDATE products SET active=1,approved=1,price_cop=4000,days=30 WHERE id IN ('1','3'); UPDATE products SET days=14 WHERE id='3'; UPDATE customers SET balance=20000");
+  for(const id of ['1','3']){
+    const item=await call('inventory',{action:'add',productId:id,email:id+'@example.com',password:'clave-prueba',profiles:[{name:'Perfil 1',pin:'1234'}],authorized:true},admin);
+    assert.equal(item.status,200);
+  }
+  const input={action:'checkoutCart',method:'balance',requestId:requestId(),currency:'USD',
+    quotedTotal:200,items:[{id:'1',quantity:1},{id:'3',quantity:1}]};
+  const unavailable=await call('store',{...input,quotedTotal:300,items:[{id:'1',quantity:2},{id:'3',quantity:1}]},user,'US');
+  assert.equal(unavailable.status,409);
+  assert.equal(sql.prepare("SELECT count(*) AS n FROM inventory WHERE state='available'").get().n,2);
+  assert.equal((await call('store',input,user,'CO')).status,409);
+  const paid=await call('store',input,user,'US');
+  assert.equal(paid.status,200,JSON.stringify(paid.data));
+  assert.equal(paid.data.state,'paid');
+  assert.equal((await call('store',input,user,'US')).status,200);
+  assert.equal(sql.prepare('SELECT balance FROM customers').get().balance,12000);
+  const order=sql.prepare('SELECT currency,unit_amount,quantity FROM orders WHERE id=?').get(input.requestId);
+  assert.deepEqual({...order},{currency:'USD',unit_amount:200,quantity:1});
+  assert.deepEqual(sql.prepare("SELECT cart_days FROM inventory ORDER BY product_id").all().map(row=>row.cart_days),[30,14]);
+  assert.equal((await call('store?delivery='+input.requestId,null,user)).data.items.length,2);
+});
+
+async function stockCart(call,sql,admin){
+  sql.exec("UPDATE products SET active=1,approved=1,price_cop=4000 WHERE id IN ('1','3','5','6')");
+  for(const [id,count] of [['1',2],['3',1],['5',1]]){
+    for(let item=0;item<count;item++){
+      const added=await call('inventory',{action:'add',productId:id,email:id+'-'+item+'@example.com',
+        password:'clave-prueba',profiles:[{name:'Perfil 1',pin:'1234'}],authorized:true},admin);
+      assert.equal(added.status,200);
+    }
+  }
+}
+
+test('Wompi recibe un único total por carrito y entrega el combo y el perfil tras aprobar',async()=>{
+  const {call,sql,db}=setup();
+  const customer=(await call('auth',register)).cookie;
+  const admin=(await call('auth',{action:'admin',password:'demo-only-admin-password'})).cookie;
+  sql.exec('UPDATE settings SET sales=1,wompi=1');
+  await stockCart(call,sql,admin);
+  const id=requestId();
+  const input={action:'checkoutCart',method:'wompi',requestId:id,currency:'COP',
+    quotedTotal:800000,items:[{id:'6',quantity:1},{id:'1',quantity:1}]};
+  const checkout=await call('store',input,customer);
+  assert.equal(checkout.status,200,JSON.stringify(checkout.data));
+  const redirect=new URL(checkout.data.redirect);
+  assert.equal(redirect.searchParams.get('amount-in-cents'),'800000');
+  assert.equal(redirect.searchParams.get('reference'),id);
+  assert.equal((await call('store?delivery='+id,null,customer)).status,404);
+  const order=sql.prepare('SELECT * FROM orders WHERE id=?').get(id);
+  const payment={id:'cart-wompi',status:'APPROVED',amount_in_cents:800000,currency:'COP'};
+  await reconcile(db,order,payment);
+  await reconcile(db,order,payment);
+  assert.equal((await call('store?delivery='+id,null,customer)).data.items.length,4);
+  assert.equal((await call('store',null,customer)).data.balance,0);
 });

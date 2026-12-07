@@ -1,3 +1,4 @@
+import {addToCart} from './cart.js';
 import {$,api,button,money,node,paymentForm} from './ui.js';
 const dialog=$('payment');
 const checkout=$('checkout');
@@ -42,7 +43,7 @@ async function load(){
     if(product.description) body.append(node('p',product.description));
     body.append(node('p',product.approved&&minor?money(minor,region.currency):'Precio pendiente'));
     if(product.approved) body.append(node('small',product.stock?product.stock+' disponibles':'Agotado'));
-    body.append(buy);
+    body.append(buy,addToCart(product));
     card.append(image,body);
     $('catalog').append(card);
   }

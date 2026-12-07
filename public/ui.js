@@ -92,7 +92,7 @@ export async function dashboard(role,views,registration){
     $('private').hidden=!ok;
     $('auth').hidden=ok;
     status.textContent=ok?'Sesión iniciada'+(user.name?' · '+user.name:''):role==='customer'&&location.hash==='#registro'?'Crea tu cuenta para continuar':'Inicia sesión para continuar';
-    if(ok) await select(current||(location.hash==='#recargas'&&views['Mis recargas']?'Mis recargas':location.hash==='#compras'&&views['Mis compras']?'Mis compras':Object.keys(views)[0]));
+    if(ok) await select(current||(location.hash==='#recargas'&&views['Mis recargas']?'Mis recargas':location.hash==='#compras'&&views['Mis compras']?'Mis compras':location.hash==='#carrito'&&views['Carrito']?'Carrito':Object.keys(views)[0]));
   }
   for(const [id,action] of [['login',role==='admin'?'admin':'login'],['register','register']]){
     if(!$(id))continue;
@@ -138,9 +138,9 @@ export function binanceInstructions(root,result){
   finish();
 }
 
-export async function paymentForm(root,region,product=null,status=$('status')){
+export async function paymentForm(root,region,product=null,status=$('status'),cart=null){
   const methodOptions=region.methods;
-  const balanceAvailable=Boolean(product&&region.balanceEnabled);
+  const balanceAvailable=Boolean((product||cart)&&region.balanceEnabled);
   if(!methodOptions.length&&!balanceAvailable){
     const message=!region.country?'No pudimos identificar tu país.':
       !region.sales?'Las compras y recargas están desactivadas temporalmente.':
@@ -155,15 +155,16 @@ export async function paymentForm(root,region,product=null,status=$('status')){
       const quantity=Number(data.quantity),amount=Number(data.amount),total=quote();
       const key=JSON.stringify([data.method,product?.id,quantity,amount,region.currency,total]);
       if(!references.has(key)) references.set(key,crypto.randomUUID().replaceAll('-',''));
-      const request={action:'checkout',requestId:references.get(key),method:data.method,
+      const request={action:cart?'checkoutCart':'checkout',items:cart?.items,requestId:references.get(key),method:data.method,
         productId:product?.id,quantity,amount,currency:region.currency,quotedTotal:total};
       const result=await api('store',request);
+      if(cart&&(result.redirect||result.state==='paid')) cart.onSuccess();
       if(result.binance){binanceInstructions(root,result);return}
       if(result.redirect){location.assign(result.redirect);return}
       location.assign('cliente.html#compras');
     }catch(error){
       if(error.status===401){
-        location.assign(product?'cliente.html?comprar='+encodeURIComponent(product.id):'cliente.html');
+        location.assign(cart?'cliente.html#carrito':product?'cliente.html?comprar='+encodeURIComponent(product.id):'cliente.html');
         return;
       }
       throw error;
@@ -171,13 +172,14 @@ export async function paymentForm(root,region,product=null,status=$('status')){
   }
   const {element,finish}=form(root,'Continuar',submitPayment);
   const names={balance:'Pagar con saldo',wompi:region.wompiLabel,binance:'Pagar con Binance Pay'};
-  const input=product
+  const input=cart?null:product
     ? field(element,'quantity','Cantidad',{type:'number',min:1,max:product.stock,value:1})
     : field(element,'amount','Importe en COP',{type:'number',min:2000,max:1000000000,step:1});
   const choice=methodOptions.length?field(element,'method','Método de pago',{choices:methodOptions.map(x=>[x,names[x]])}):null;
   const total=node('p');
   const note=node('p','Serás redirigido a Wompi para completar tu pago de forma segura.');
   const quote=()=>{
+    if(cart) return cart.total;
     const cop=product?Math.round(product.price*(100-product.discount)/100):Number(input.value);
     const minor=region.currency==='COP'?cop*100:Math.round(cop*10000/Math.round(region.rate*100));
     return minor*(product?Number(input.value):1);
@@ -186,13 +188,13 @@ export async function paymentForm(root,region,product=null,status=$('status')){
     total.textContent='Total '+money(quote(),region.currency);
     note.hidden=choice?.value!=='wompi';
   };
-  input.oninput=update;
+  if(input) input.oninput=update;
   if(choice) choice.onchange=update;
   element.append(total,note);
   update();
   if(balanceAvailable) element.append(button('Usar saldo de mi cuenta',async()=>{
-    if(!input.reportValidity()) return;
-    await submitPayment({method:'balance',quantity:input.value});
+    if(input&&!input.reportValidity()) return;
+    await submitPayment({method:'balance',quantity:input?.value});
   }));
   if(choice) finish();
 }

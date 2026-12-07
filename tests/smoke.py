@@ -43,7 +43,7 @@ with Popen(["node", "tests/local.js"], cwd=ROOT, env=config, text=True, stdout=P
         for name, script, ids in [
             ("index", "shop.js", {"catalog", "support", "checkout", "checkout-status"}),
             ("cliente", "customer.js", {"content", "register", "prefix", "login"}),
-            ("panel-admin", "backoffice.js", {"private", "login", "content"}),
+            ("panel-admin", "backoffice.js?v=inventario-5", {"private", "login", "content"}),
             ("admin", None, {"editor", "status"}),
         ]:
             page = Page()
@@ -55,7 +55,7 @@ with Popen(["node", "tests/local.js"], cwd=ROOT, env=config, text=True, stdout=P
             if name in {"index", "cliente"}:
                 assert not any("admin.html" in url for url in page.hrefs)
                 if name == "cliente":
-                    assert any("gamaz.pages.dev" in url for url in page.hrefs)
+                    assert any("streaming-gamaz-hogar.pages.dev" in url for url in page.hrefs)
 
         products = json.loads(get("api/catalog"))
         assert len(products) == 8
