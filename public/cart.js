@@ -11,7 +11,7 @@ function readCart(){
 }
 
 function updateCount(){
-  if(cartLink) cartLink.textContent='Carrito ('+readCart().reduce((sum,item)=>sum+item.quantity,0)+')';
+  if(cartLink) cartLink.textContent='🛒 Carrito ('+readCart().reduce((sum,item)=>sum+item.quantity,0)+')';
 }
 
 function saveCart(items){
