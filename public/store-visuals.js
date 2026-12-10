@@ -87,6 +87,32 @@ function startBubbles(){
       bubble.y+=bubble.vy*dt;
       clamp(bubble,true);
     }
+    for(let i=0;i<bubbles.length;i++){
+      for(let j=i+1;j<bubbles.length;j++){
+        const a=bubbles[i],b=bubbles[j];
+        const dx=b.x-a.x,dy=b.y-a.y;
+        const distance=Math.hypot(dx,dy);
+        const overlap=a.radius+b.radius-distance;
+        if(overlap<=0) continue;
+
+        const nx=distance?dx/distance:1,ny=distance?dy/distance:0;
+        const massA=a.radius**2,massB=b.radius**2;
+        const shareA=massB/(massA+massB),shareB=1-shareA;
+        a.x-=nx*overlap*shareA;
+        a.y-=ny*overlap*shareA;
+        b.x+=nx*overlap*shareB;
+        b.y+=ny*overlap*shareB;
+
+        const speed=(a.vx-b.vx)*nx+(a.vy-b.vy)*ny;
+        if(speed>0){
+          a.vx-=2*speed*shareA*nx;
+          a.vy-=2*speed*shareA*ny;
+          b.vx+=2*speed*shareB*nx;
+          b.vy+=2*speed*shareB*ny;
+        }
+      }
+    }
+    for(const bubble of bubbles) clamp(bubble,true);
     draw();
     frame=requestAnimationFrame(step);
   }
