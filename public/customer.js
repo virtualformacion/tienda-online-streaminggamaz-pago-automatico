@@ -1,3 +1,4 @@
+import {stockIndicator} from './store-visuals.js';
 import {addToCart,showCart} from './cart.js';
 import {$,api,binanceInstructions,button,dashboard,date,field,form,money,node,pager,paymentForm,stateNames} from './ui.js';
 
@@ -102,7 +103,7 @@ window.addEventListener('pageshow',event=>{if(event.persisted) void refreshHeade
 const views={
   'Comprar servicios':async root=>{
     const [region,products]=await Promise.all([api('region'),api('catalog')]);
-    const available=products.filter(product=>product.approved&&(product.stock>0||product.reserved>0)&&product.price>0);
+    const available=products.filter(product=>product.approved&&product.price>0);
     if(!available.length){root.append(node('p','Por ahora no hay servicios disponibles.'));return}
     const selected=available.find(p=>p.id===desiredProduct&&p.stock>0);
     const checkout=node('div');
@@ -119,8 +120,8 @@ const views={
         ?Math.round(price*10000/Math.round(region.rate*100)):0;
       const priceLine=node('strong',minor?money(minor,region.currency):'Precio pendiente');
       priceLine.className='service-price';
-      summary.append(node('h3',product.name),priceLine,
-        node('p',product.stock+' disponibles'+(product.reserved?' · '+product.reserved+' en espera de pago':'')));
+      summary.append(node('h3',product.name),priceLine);
+      if(product.reserved) summary.append(node('p',product.reserved+' en espera de pago'));
       const buy=button('Comprar',async()=>{
         checkout.replaceChildren(node('h3',product.name));
         await paymentForm(checkout,region,product);
@@ -128,8 +129,10 @@ const views={
       });
       buy.disabled=!product.stock||!minor;
       summary.append(buy);
-      if(product.stock>0) summary.append(addToCart(product));
-      entry.append(image,summary);
+      const add=addToCart(product);
+      add.disabled=!product.stock;
+      summary.append(add);
+      entry.append(stockIndicator(product.stock),image,summary);
       root.append(entry);
     }
     root.append(checkout);

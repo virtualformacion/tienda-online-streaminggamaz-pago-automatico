@@ -1,3 +1,4 @@
+import {stockIndicator} from './store-visuals.js';
 import {addToCart} from './cart.js';
 import {$,api,button,money,node,paymentForm} from './ui.js';
 const dialog=$('payment');
@@ -26,7 +27,7 @@ for(const message of ['Tengo problemas para pagar','Tengo problemas con mi cuent
 async function load(){
   const [detected,products,account]=await Promise.all([api('region'),api('catalog'),api('store').catch(()=>null)]);
   region=detected;
-  const available=products.filter(product=>product.approved&&product.stock>0&&product.price>0);
+  const available=products.filter(product=>product.approved&&product.price>0);
   if(!available.length) $('catalog').append(node('p','Por ahora no hay servicios disponibles.'));
   for(const product of available){
     const card=node('article');
@@ -38,13 +39,15 @@ async function load(){
     const price=Math.round(product.price*(100-product.discount)/100);
     const minor=region.currency==='COP'?price*100:region.rate?Math.round(price*10000/Math.round(region.rate*100)):0;
     const buy=button('Comprar',()=>account?open(product):location.assign('cliente.html?comprar='+encodeURIComponent(product.id)));
-    buy.disabled=Boolean(account)&&(!region.sales||!region.currency||!minor);
+    buy.disabled=!product.stock||Boolean(account)&&(!region.sales||!region.currency||!minor);
     body.append(node('h3',product.name),node('small',product.category+' · '+product.days+' días'));
     if(product.description) body.append(node('p',product.description));
     body.append(node('p',product.approved&&minor?money(minor,region.currency):'Precio pendiente'));
-    if(product.approved) body.append(node('small',product.stock?product.stock+' disponibles':'Agotado'));
-    body.append(buy,addToCart(product));
-    card.append(image,body);
+    body.append(buy);
+    const add=addToCart(product);
+    add.disabled=!product.stock;
+    body.append(add);
+    card.append(stockIndicator(product.stock),image,body);
     $('catalog').append(card);
   }
 }
