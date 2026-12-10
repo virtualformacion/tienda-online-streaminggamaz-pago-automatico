@@ -101,7 +101,7 @@ function startBubbles(){
     context.setTransform(density,0,0,density,0,0);
     const columns=Math.max(1,Math.ceil(Math.sqrt(bubbles.length*width/Math.max(1,height))));
     const rows=Math.ceil(bubbles.length/columns);
-    radius=Math.min(width<600?34:49,width/(columns*2.4),height/(rows*2.4));
+    radius=Math.min(width<600?60:100,width/(columns*2.4),height/(rows*2.4));
     bubbles.forEach((bubble,i)=>{
       bubble.radius=radius*bubble.size;
       bubble.x=oldWidth?bubble.x/oldWidth*width:(i%columns+.5)*width/columns;
