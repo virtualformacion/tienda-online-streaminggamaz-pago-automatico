@@ -88,7 +88,7 @@ function inventoryForm(root,products,save,prior=null,record=null){
   const {element,finish}=form(root,prior?'Guardar inventario':'Agregar inventario',async(values)=>{
     const kind=productKind();
     const profiles=(kind==='other'?[]:kind==='profile'?profileRows.slice(0,1):profileRows)
-      .map(({name,pin})=>({name:name.value.trim(),pin:pin.value.trim()}))
+      .map(({id,name,pin})=>({id,name:name.value.trim(),pin:pin.value.trim()}))
       .filter(profile=>profile.name||profile.pin);
     if(profiles.some(profile=>!profile.name)) throw Error('Escribe el nombre de cada perfil que tenga PIN.');
     await save({
@@ -128,7 +128,7 @@ function inventoryForm(root,products,save,prior=null,record=null){
     const wrapper=node('div');
     const name=field(wrapper,'profileName','Nombre del perfil',{value:profile.name,required:false,maxLength:80});
     const pin=field(wrapper,'profilePin','PIN',{value:profile.pin,required:false,maxLength:32,autocomplete:'off'});
-    profileRows.push({wrapper,name,pin});
+    profileRows.push({id:profile.id,wrapper,name,pin});
     profileFields.insertBefore(wrapper,addProfile);
     showProfiles();
   }
@@ -168,24 +168,12 @@ function inventoryForm(root,products,save,prior=null,record=null){
   field(element,'authorized','Confirmo que puedo comercializar este servicio',{type:'checkbox'});
   finish();
 }
-async function inventory(root,offset=0){
-  const result=await api('inventory?offset='+offset);
-  root.replaceChildren();
-  const add=node('details');
-  add.append(node('summary','Agregar inventario'));
-  if(result.products.length) inventoryForm(add,result.products,async values=>{await api('inventory',values);await inventory(root,offset);root.prepend(node('p','Inventario agregado correctamente.'))});
-  root.append(add);
-  const counts=node('details');
-  counts.append(node('summary','Existencias por servicio'));
-  for(const product of result.products){
-    const count=state=>result.counts.find(x=>x.product_id===product.id&&x.state===state)?.quantity||0;
-    counts.append(node('p',product.name+' · '+count('available')+' disponibles · '+count('reserved')+' reservados · '+count('sold')+' vendidos'));
-  }
-  root.append(counts);
-  for(const item of result.inventory){
+function inventoryRow(item,result,refresh){
     const row=node('section');
     const items=[item.profile,{available:'Disponible',reserved:'Reservado',sold:'Vendido'}[item.state],item.buyer,item.order_id,item.sold_at,item.expires_at];
-    row.append(node('h3',item.product),node('p',items.filter(Boolean).join(' · ')));
+    row.className='inventory-entry';
+    row.append(node('h4',item.email||item.profile||item.product),node('p',items.filter(Boolean).join(' · ')));
+    if(item.edited_at||item.added_at) row.append(node('small',(item.edited_at?'Editado: ':'Agregado: ')+date(item.edited_at||item.added_at))); else row.append(node('small','Fecha no registrada'));
     if(item.state==='available'){
       const preview=node('div');
       const reveal=button('Ver correo y PIN',async()=>{
@@ -210,15 +198,96 @@ async function inventory(root,offset=0){
       row.append(button('Editar',async()=>{
         const record=await api('inventory?id='+encodeURIComponent(item.id));
         details.replaceChildren();
-        inventoryForm(details,result.products,async values=>{await api('inventory',values);await inventory(root,offset)},item,record);
+        inventoryForm(details,result.products,async values=>{await api('inventory',values);await refresh()},item,record);
       }),button('Retirar',async()=>{
         if(!confirm('¿Retirar este registro disponible?'))return;
-        await api('inventory',{action:'delete',id:item.id});await inventory(root,offset);
+        await api('inventory',{action:'delete',id:item.id});await refresh();
       }),details);
     }
-    root.append(row);
+  return row;
+}
+
+async function inventory(root){
+  const result=await api('inventory');
+  root.replaceChildren();
+  const refresh=()=>inventory(root);
+  const add=node('details');
+  add.append(node('summary','Agregar inventario'));
+  if(result.products.length) inventoryForm(add,result.products,async values=>{
+    await api('inventory',values);
+    await refresh();
+    root.prepend(node('p','Inventario agregado correctamente.'));
+  });
+  root.append(add,node('h3','Inventario agregado'));
+  const results=node('div');
+  let searchVersion=0;
+
+  function groups(groupRoot,products,matching=null){
+    groupRoot.replaceChildren();
+    for(const product of products){
+      const group=node('details');
+      group.className='inventory-group';
+      const count=state=>result.counts.find(x=>x.product_id===product.id&&x.state===state)?.quantity||0;
+      const matches=matching?.filter(item=>item.product_id===product.id);
+      group.append(node('summary',product.name+' ('+(matching?matches.length:product.listed)+')'));
+      const contents=node('div');
+      if(!matching) contents.append(node('small',count('available')+' disponibles · '+count('reserved')+' reservados · '+count('sold')+' vendidos'));
+      group.append(contents);
+      if(matching){
+        group.open=true;
+        contents.append(...matches.map(item=>inventoryRow(item,result,refresh)));
+      }else{
+        const rows=node('div');
+        contents.append(rows);
+        const read=async(offset)=>{
+          const page=await api('inventory?productId='+encodeURIComponent(product.id)+'&offset='+offset);
+          if(offset===0) rows.replaceChildren();
+          rows.append(...page.inventory.map(item=>inventoryRow(item,result,refresh)));
+          if(!page.inventory.length&&offset===0) rows.append(node('p','No hay inventario registrado.'));
+          if(page.nextOffset!==null){
+            const more=button('Cargar más',async()=>{await read(page.nextOffset);more.remove()});
+            rows.append(more);
+          }
+        };
+        let loaded=false;
+        group.ontoggle=async()=>{
+          if(!group.open||loaded) return;
+          loaded=true;
+          rows.textContent='Cargando…';
+          try{await read(0)}catch(error){rows.textContent=error.message;loaded=false}
+        };
+      }
+      groupRoot.append(group);
+    }
   }
-  pager(root,offset,result.inventory.length,next=>inventory(root,next));
+
+  const search=form(root,'Buscar',async values=>{
+    const version=++searchVersion;
+    const query=values.inventorySearch;
+    let matches=[],offset=0;
+    const read=async()=>{
+      do{
+        const page=await api('inventory',{action:'search',query,offset});
+        if(version!==searchVersion) return;
+        matches=matches.concat(page.inventory);
+        offset=page.nextOffset;
+      }while(!matches.length&&offset!==null);
+      const ids=new Set(matches.map(item=>item.product_id));
+      groups(results,result.products.filter(product=>ids.has(product.id)),matches);
+      if(!matches.length) results.append(node('p','No se encontraron coincidencias.'));
+      if(offset!==null) results.append(button('Buscar más coincidencias',read));
+    };
+    await read();
+  });
+  field(search.element,'inventorySearch','Buscar por correo, contraseña, perfil o PIN',{type:'search',maxLength:256,autocomplete:'off'});
+  search.finish();
+  search.element.append(button('Limpiar búsqueda',()=>{
+    searchVersion++;
+    search.element.reset();
+    groups(results,result.products);
+  }));
+  root.append(results);
+  groups(results,result.products);
 }
 async function orderList(root,kind,offset=0){
   const data=await api('operations?offset='+offset+'&type='+kind);
