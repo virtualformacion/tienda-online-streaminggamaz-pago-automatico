@@ -37,7 +37,7 @@ function startBubbles(){
       context.arc(x,y,radius,0,Math.PI*2);
       context.clip();
       if(logo.complete&&logo.naturalWidth){
-        const scale=1.12*radius/Math.max(logo.naturalWidth,logo.naturalHeight);
+        const scale=2*radius/Math.min(logo.naturalWidth,logo.naturalHeight);
         const w=logo.naturalWidth*scale,h=logo.naturalHeight*scale;
         context.globalAlpha=.46;
         context.drawImage(logo,x-w/2,y-h/2,w,h);
