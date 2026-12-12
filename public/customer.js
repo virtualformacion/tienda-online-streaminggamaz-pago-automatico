@@ -1,3 +1,4 @@
+import {deliveryText} from './delivery.js';
 import {stockIndicator} from './store-visuals.js';
 import {addToCart,showCart} from './cart.js';
 import {$,api,binanceInstructions,button,dashboard,date,field,form,money,node,pager,paymentForm,stateNames} from './ui.js';
@@ -49,15 +50,7 @@ async function orders(root,topups,offset=0){
       const details=node('div');
       row.append(button('Ver entrega',async()=>{
         const result=await api('store?delivery='+order.id);
-        const lines=[result.message];
-        for(const item of result.items){
-          lines.push(item.product,item.email?'Correo: '+item.email:'',item.password?'Contraseña: '+item.password:'',
-            item.code?'Código del producto: '+item.code:'',...item.profiles.map(p=>'Perfil '+p.name+(p.pin?' · PIN '+p.pin:'')),
-            'Vence '+item.expires+' UTC');
-        }
-        if(!result.items.length) lines.push('La vigencia de la entrega terminó.');
-        lines.push(result.warranty);
-        const text=lines.filter(Boolean).join('\n');
+        const text=deliveryText(result);
         details.replaceChildren(node('pre',text));
         let copyText=text;
         if(result.items.length){

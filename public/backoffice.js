@@ -1,3 +1,4 @@
+import {deliveryText} from './delivery.js';
 import {$,api,button,dashboard,date,field,form,money,node,pager,stateNames} from './ui.js';
 
 async function customerActivity(root,id,offset=0){
@@ -16,6 +17,7 @@ async function customerActivity(root,id,offset=0){
   for(const order of orders){
     root.append(node('p',[order.name,order.quantity+' unidades',stateNames[order.state],
       money(order.unit_amount*order.quantity,order.currency),date(order.paid_at||order.created),order.id].join(' · ')));
+    appendSaleDetail(root,order.id);
   }
   pager(root,offset,Math.max(orders.length,services.length),next=>customerActivity(root,id,next));
 }
@@ -174,6 +176,7 @@ function inventoryRow(item,result,refresh){
     row.className='inventory-entry';
     row.append(node('h4',item.email||item.profile||item.product),node('p',items.filter(Boolean).join(' · ')));
     if(item.edited_at||item.added_at) row.append(node('small',(item.edited_at?'Editado: ':'Agregado: ')+date(item.edited_at||item.added_at))); else row.append(node('small','Fecha no registrada'));
+    if(item.state==='sold'&&item.order_id) appendSaleDetail(row,item.order_id,'Ver entrega de la venta');
     if(item.state==='available'){
       const preview=node('div');
       const reveal=button('Ver correo y PIN',async()=>{
@@ -289,6 +292,31 @@ async function inventory(root){
   root.append(results);
   groups(results,result.products);
 }
+function appendSaleDetail(row,id,label='Ver detalle de venta'){
+  const details=node('div');
+  const toggle=button(label,async()=>{
+    if(details.childNodes.length){
+      details.replaceChildren();
+      toggle.textContent=label;
+      return;
+    }
+    const {sale,items,delivery}=await api('operations?sale='+encodeURIComponent(id));
+    details.replaceChildren(node('p',['Contacto del comprador',sale.email,sale.phone].filter(Boolean).join(' · ')));
+    if(sale.paid_at) details.append(node('p','Pago confirmado · '+date(sale.paid_at)));
+    for(const item of items){
+      details.append(node('p',[item.name,item.profile,item.active?'Activo':'Inactivo',
+        item.expires_at?'Vencimiento '+date(item.expires_at):null].filter(Boolean).join(' · ')));
+    }
+    if(!items.length) details.append(node('p','Sin unidades entregadas registradas.'));
+    if(delivery){
+      const content=node('pre',deliveryText(delivery));
+      content.style.whiteSpace='pre-wrap';
+      details.append(node('h4','Entrega al cliente'),content);
+    }
+    toggle.textContent='Ocultar detalle de venta';
+  });
+  row.append(toggle,details);
+}
 async function orderList(root,kind,offset=0){
   const data=await api('operations?offset='+offset+'&type='+kind);
   root.replaceChildren();
@@ -299,17 +327,7 @@ async function orderList(root,kind,offset=0){
     row.append(node('h3',order.name),node('p',[order.buyer,date(order.created),stateNames[order.state],money(order.unit_amount*order.quantity,order.currency)].join(' · ')),
       node('small','Referencia '+order.id),node('p',order.receipts||''));
     if(kind==='purchases'){
-      const details=node('div');
-      row.append(button('Ver detalle de venta',async()=>{
-        const {sale,items}=await api('operations?sale='+encodeURIComponent(order.id));
-        details.replaceChildren(node('p',[sale.email,sale.phone].filter(Boolean).join(' · ')));
-        if(sale.paid_at) details.append(node('p','Pago confirmado · '+date(sale.paid_at)));
-        for(const item of items){
-          details.append(node('p',[item.name,item.profile,item.active?'Activo':'Inactivo',
-            item.expires_at?'Vencimiento '+date(item.expires_at):null].filter(Boolean).join(' · ')));
-        }
-        if(!items.length) details.append(node('p','Sin unidades entregadas registradas.'));
-      }),details);
+      appendSaleDetail(row,order.id);
     }
     if(order.method==='binance'&&order.state==='pending'&&order.binance_tx){
       row.append(node('p','Binance Pay · '+(order.binance_amount/100).toFixed(2)+' USDT · '+order.binance_tx),
