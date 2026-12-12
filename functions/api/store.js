@@ -1,5 +1,6 @@
+import {deliveredItems} from '../../lib/delivery.js';
 import {zenoLink,zenoReady} from '../../lib/zeno.js';
-import {all,body,countryOf,digest,expire,handle,json,now,one,requireThat,run,session,usdCents,validRate,vault,wompiReady} from '../../lib/core.js';
+import {all,body,countryOf,digest,expire,handle,json,now,one,requireThat,run,session,usdCents,validRate,wompiReady} from '../../lib/core.js';
 
 async function quoteCart(db,items,currency,rate){
   requireThat(Array.isArray(items)&&items.length>=1&&items.length<=20&&items.every(item=>
@@ -102,24 +103,7 @@ async function delivery(db,env,customer,id){
   const order=await one(db,`SELECT * FROM orders WHERE id=? AND customer_id=? AND state='paid'
     AND paid_at>unixepoch()-35*86400`,id,customer.customer_id);
   requireThat(order,'Compra no disponible',404);
-  const rows=await all(db,`SELECT i.id,i.expires_at,a.id AS account_id,a.encrypted_credentials,p.name AS product,
-    pr.id AS profile_id,pr.name AS profile_name,pr.encrypted_pin
-    FROM inventory i JOIN accounts a ON a.id=i.account_id JOIN products p ON p.id=i.product_id
-    LEFT JOIN profiles pr ON pr.account_id=i.account_id AND (i.profile_id IS NULL OR pr.id=i.profile_id)
-    WHERE i.order_id=? AND i.state='sold' AND i.expires_at>datetime('now')
-    ORDER BY i.id,pr.name`,id);
-  const grouped=new Map();
-  for(const row of rows){
-    if(!grouped.has(row.id)) grouped.set(row.id,{row,profiles:[]});
-    if(row.profile_id) grouped.get(row.id).profiles.push(row);
-  }
-  const delivered=await Promise.all([...grouped.values()].map(async ({row,profiles})=>{
-    const data=await vault(env,'decrypt',row.encrypted_credentials,row.account_id);
-    return {product:row.product,...data,expires:row.expires_at,profiles:await Promise.all(profiles.map(async p=>({
-      name:p.profile_name,pin:p.encrypted_pin ? await vault(env,'decrypt',p.encrypted_pin,p.profile_id) : ''
-    })))};
-  }));
-  return json({name:order.name,warranty:order.warranty,message:order.delivery,items:delivered});
+  return json({name:order.name,warranty:order.warranty,message:order.delivery,items:await deliveredItems(db,env,id)});
 }
 
 export const onRequest = context => handle(context, async (request,env,db)=>{

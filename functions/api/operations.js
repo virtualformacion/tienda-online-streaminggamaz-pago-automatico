@@ -1,3 +1,4 @@
+import {deliveredItems} from '../../lib/delivery.js';
 import {zenoReady} from '../../lib/zeno.js';
 import {centsFromUSDT} from '../../lib/binance.js';
 import {loadBinancePayments} from './binance-history.js';
@@ -9,7 +10,7 @@ export const onRequest=context=>handle(context,async(request,env,db)=>{
   if(request.method==='GET'){
     const orderId=new URL(request.url).searchParams.get('sale');
     if(orderId){
-      const sale=await one(db,`SELECT o.paid_at,o.state,c.email,c.phone
+      const sale=await one(db,`SELECT o.paid_at,o.state,o.delivery,o.warranty,c.email,c.phone
         FROM orders o JOIN customers c ON c.id=o.customer_id
         WHERE o.id=? AND o.product_id IS NOT NULL AND coalesce(o.paid_at,o.created)>unixepoch()-35*86400`,orderId);
       requireThat(sale,'Venta no encontrada',404);
@@ -18,7 +19,10 @@ export const onRequest=context=>handle(context,async(request,env,db)=>{
         FROM inventory i JOIN products p ON p.id=i.product_id
         LEFT JOIN profiles pr ON pr.id=i.profile_id
         WHERE i.order_id=? AND i.sold_at IS NOT NULL ORDER BY i.id`,sale.state,orderId);
-      return json({sale,items});
+      const delivery=sale.state==='paid' ? {
+        message:sale.delivery,warranty:sale.warranty,items:await deliveredItems(db,env,orderId)
+      } : null;
+      return json({sale,items,delivery});
     }
     const offset=Math.max(0,Math.min(100000,Number.parseInt(new URL(request.url).searchParams.get('offset'),10)||0));
     const type=new URL(request.url).searchParams.get('type');
