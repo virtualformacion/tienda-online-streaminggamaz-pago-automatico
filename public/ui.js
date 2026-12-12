@@ -92,7 +92,7 @@ export async function dashboard(role,views,registration){
     $('private').hidden=!ok;
     $('auth').hidden=ok;
     status.textContent=ok?'Sesión iniciada'+(user.name?' · '+user.name:''):role==='customer'&&location.hash==='#registro'?'Crea tu cuenta para continuar':'Inicia sesión para continuar';
-    if(ok) await select(current||(location.hash==='#recargas'&&views['Mis recargas']?'Mis recargas':location.hash==='#compras'&&views['Mis compras']?'Mis compras':location.hash==='#carrito'&&views['Carrito']?'Carrito':Object.keys(views)[0]));
+    if(ok) await select(current||(location.hash.split('?')[0]==='#buzones'&&views.Buzones?'Buzones':location.hash==='#recargas'&&views['Mis recargas']?'Mis recargas':location.hash==='#compras'&&views['Mis compras']?'Mis compras':location.hash==='#carrito'&&views['Carrito']?'Carrito':Object.keys(views)[0]));
   }
   for(const [id,action] of [['login',role==='admin'?'admin':'login'],['register','register']]){
     if(!$(id))continue;

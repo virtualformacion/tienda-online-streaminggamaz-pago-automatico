@@ -1,3 +1,4 @@
+import {mailboxes} from './mailboxes.js?v=codigo';
 import {deliveryText} from './delivery.js';
 import {$,api,button,dashboard,date,field,form,money,node,pager,stateNames} from './ui.js';
 
@@ -402,6 +403,7 @@ dashboard('admin',{
   },
   'Administrar clientes':customers,
   'Inventario':inventory,
+  'Buzones':mailboxes,
   'Historial de ventas':root=>orderList(root,'purchases'),
   'Saldos y recargas':root=>orderList(root,'topups'),
   'Métodos de pago':root=>renderSettings(root,'payments'),
