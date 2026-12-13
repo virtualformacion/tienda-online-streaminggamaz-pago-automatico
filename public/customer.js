@@ -1,3 +1,4 @@
+import {alertBody} from './mailboxes.js?v=perfil-netflix';
 import {deliveryText} from './delivery.js';
 import {stockIndicator} from './store-visuals.js';
 import {addToCart,showCart} from './cart.js';
@@ -28,6 +29,38 @@ $('prefix').onchange=()=>{
   extra.required=$('prefix').value==='other';
   extra.parentElement.hidden=!extra.required;
 };
+async function profileAlerts(root,orderId){
+  const {profiles}=await api('profile-alerts?order='+encodeURIComponent(orderId));
+  const labels={used:'Consulta usada',disabled:'Consulta deshabilitada',reading:'Consulta en curso'};
+  for(const {inventoryId,profile,state} of profiles){
+    const container=node('section');
+    const result=node('div');
+    const status=node('p',labels[state]||'');
+    status.setAttribute('role','status');
+    container.append(node('h4',profile));
+    const disabledButton=()=>{
+      const control=node('button','Consultar último aviso');
+      control.type='button';
+      control.disabled=true;
+      return control;
+    };
+    if(state==='available'){
+      const consult=button('Consultar último aviso',async()=>{
+        const {message}=await api('profile-alerts',{action:'read',orderId,inventoryId});
+        if(!message){
+          status.textContent='No se encontró un aviso. Tu intento sigue disponible.';
+          return;
+        }
+        status.textContent=labels.used;
+        consult.replaceWith(disabledButton());
+        result.replaceChildren(alertBody(message));
+      });
+      container.append(consult);
+    }else container.append(disabledButton());
+    container.append(status,result);
+    root.append(container);
+  }
+}
 async function orders(root,topups,offset=0){
   const result=await api('store?offset='+offset+'&type='+(topups?'topups':'purchases'));
   root.replaceChildren();
@@ -63,6 +96,7 @@ async function orders(root,topups,offset=0){
           copyText+='\nConsulta de códigos: '+url;
         }
         details.append(button('Copiar entrega',()=>navigator.clipboard.writeText(copyText)));
+        await profileAlerts(details,order.id);
       }),details);
     }
     root.append(row);

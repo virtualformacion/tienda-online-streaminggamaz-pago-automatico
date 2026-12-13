@@ -124,7 +124,7 @@ export async function mailboxes(root){
   }
 }
 
-function alertBody(message){
+export function alertBody(message){
   if(!message.html?.trim()) return node('pre',message.text||'Mensaje sin texto.');
 
   const template=node('template');

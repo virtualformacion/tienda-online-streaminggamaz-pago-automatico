@@ -1,4 +1,4 @@
-import {mailboxes,deviceAlerts} from './mailboxes.js?v=aviso-mas-reciente';
+import {mailboxes,deviceAlerts} from './mailboxes.js?v=perfil-netflix';
 import {deliveryText} from './delivery.js';
 import {$,api,button,dashboard,date,field,form,money,node,pager,stateNames} from './ui.js';
 
@@ -293,6 +293,31 @@ async function inventory(root){
   root.append(results);
   groups(results,result.products);
 }
+async function manageProfileAlerts(root,orderId){
+  const {profiles}=await api('profile-alerts?admin=1&order='+encodeURIComponent(orderId));
+  if(!profiles.length) return;
+  const panel=node('section');
+  panel.append(node('h4','Avisos por perfil de Netflix'));
+  for(const {inventoryId,profile,state} of profiles){
+    const row=node('div');
+    const status=node('p');
+    let current=state;
+    const labels={available:'Disponible',used:'Usado',disabled:'Deshabilitado',reading:'En consulta'};
+    const canDisable=()=>current==='available'||current==='reading';
+    const control=button('',async()=>{
+      ({state:current}=await api('profile-alerts?admin=1',{action:'set',orderId,inventoryId,enabled:!canDisable()}));
+      update();
+    });
+    const update=()=>{
+      status.textContent=profile+' · '+labels[current];
+      control.textContent=canDisable()?'Deshabilitar consulta':'Habilitar un uso';
+    };
+    update();
+    row.append(status,control);
+    panel.append(row);
+  }
+  root.append(panel);
+}
 function appendSaleDetail(row,id,label='Ver detalle de venta'){
   const details=node('div');
   const toggle=button(label,async()=>{
@@ -313,6 +338,7 @@ function appendSaleDetail(row,id,label='Ver detalle de venta'){
       const content=node('pre',deliveryText(delivery));
       content.style.whiteSpace='pre-wrap';
       details.append(node('h4','Entrega al cliente'),content);
+      await manageProfileAlerts(details,id);
     }
     toggle.textContent='Ocultar detalle de venta';
   });
