@@ -1,3 +1,4 @@
+import {purchaseHistory} from './purchase-history.js';
 import {alertBody} from './mailboxes.js?v=perfil-netflix';
 import {deliveryText} from './delivery.js';
 import {stockIndicator} from './store-visuals.js';
@@ -79,8 +80,8 @@ async function profileAlerts(root,orderId){
 async function orders(root,topups,offset=0){
   const result=await api('store?offset='+offset+'&type='+(topups?'topups':'purchases'));
   root.replaceChildren();
-  if(!result.orders.length) root.append(node('p',topups?'Aún no tienes recargas.':'Aún no tienes compras.'));
-  for(const order of result.orders){
+  if(topups&&!result.orders.length) root.append(node('p','Aún no tienes recargas.'));
+  const render=order=>{
     const row=node('section');
     row.append(node('h3',order.name),node('p',stateNames[order.state]+' · '+date(order.created)+' · '+money(order.unit_amount*order.quantity,order.currency)),node('small','Referencia '+order.id));
     if(order.state==='pending'&&order.method==='binance'){
@@ -114,8 +115,10 @@ async function orders(root,topups,offset=0){
         await profileAlerts(details,order.id);
       }),details);
     }
-    root.append(row);
-  }
+    return row;
+  };
+  if(topups) for(const order of result.orders) root.append(render(order));
+  else purchaseHistory(root,result.orders,render);
   pager(root,offset,result.orders.length,next=>orders(root,topups,next));
 }
 async function formattedBalance(){

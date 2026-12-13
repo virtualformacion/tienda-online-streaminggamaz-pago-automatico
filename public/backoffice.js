@@ -1,3 +1,4 @@
+import {purchaseHistory} from './purchase-history.js';
 import {mailboxes,deviceAlerts} from './mailboxes.js?v=perfil-netflix';
 import {deliveryText} from './delivery.js';
 import {$,api,button,dashboard,date,field,form,money,node,pager,stateNames} from './ui.js';
@@ -13,13 +14,13 @@ async function customerActivity(root,id,offset=0){
     const expiration=new Date(item.expires_at.replace(' ','T')+'Z').getTime()/1000;
     root.append(node('p',[item.product,item.profile,'Vence '+date(expiration),'Pedido '+item.order_id].filter(Boolean).join(' · ')));
   }
-  root.append(node('h4','Compras de los últimos 35 días'));
-  if(!orders.length) root.append(node('p','No hay compras en esta página.'));
-  for(const order of orders){
-    root.append(node('p',[order.name,order.quantity+' unidades',stateNames[order.state],
+  purchaseHistory(root,orders,order=>{
+    const row=node('section');
+    row.append(node('h4',order.name),node('p',[order.quantity+' unidades',stateNames[order.state],
       money(order.unit_amount*order.quantity,order.currency),date(order.paid_at||order.created),order.id].join(' · ')));
-    appendSaleDetail(root,order.id);
-  }
+    appendSaleDetail(row,order.id);
+    return row;
+  });
   pager(root,offset,Math.max(orders.length,services.length),next=>customerActivity(root,id,next));
 }
 
@@ -27,7 +28,7 @@ async function customers(root,offset=0,term=''){
   const result=await api('customers?offset='+offset+'&q='+encodeURIComponent(term));
   root.replaceChildren();
   const search=form(root,'Buscar clientes',values=>customers(root,0,values.search));
-  field(search.element,'search','Buscar por nombre, correo o teléfono',{value:term,required:false,maxLength:120});
+  field(search.element,'search','Buscar por nombre, correo, teléfono o referencia de compra',{value:term,required:false,maxLength:120});
   search.finish();
   if(term) root.append(button('Limpiar búsqueda',()=>customers(root)));
   if(!result.customers.length) root.append(node('p','No se encontraron clientes.'));
@@ -344,11 +345,19 @@ function appendSaleDetail(row,id,label='Ver detalle de venta'){
   });
   row.append(toggle,details);
 }
-async function orderList(root,kind,offset=0){
-  const data=await api('operations?offset='+offset+'&type='+kind);
+async function orderList(root,kind,offset=0,reference=''){
+  const query=new URLSearchParams({offset,type:kind});
+  if(reference) query.set('reference',reference);
+  const data=await api('operations?'+query);
   root.replaceChildren();
+  if(kind==='purchases'){
+    const search=form(root,'Buscar venta',values=>orderList(root,kind,0,values.reference.trim()));
+    field(search.element,'reference','Referencia de compra',{value:reference,maxLength:80,required:false});
+    search.finish();
+    if(reference) root.append(button('Limpiar búsqueda',()=>orderList(root,kind)));
+  }
   if(kind==='topups') root.append(node('p','Saldo total · '+money(data.balances.cop*100,'COP')));
-  if(!data.orders.length) root.append(node('p','No hay movimientos en este período.'));
+  if(!data.orders.length) root.append(node('p',reference?'No se encontró una venta con esa referencia.':'No hay movimientos en este período.'));
   for(const order of data.orders){
     const row=node('section');
     row.append(node('h3',order.name),node('p',[order.buyer,date(order.created),stateNames[order.state],money(order.unit_amount*order.quantity,order.currency)].join(' · ')),
@@ -361,7 +370,7 @@ async function orderList(root,kind,offset=0){
         button('Confirmar abono Binance',async()=>{
           if(!confirm('¿Comprobaste que este identificador corresponde al pago de este cliente? GAMAZ también comprobará el abono en Binance.'))return;
           await api('operations',{action:'approveBinance',id:order.id,confirmed:true});
-          await orderList(root,kind,offset);
+          await orderList(root,kind,offset,reference);
         }));
     }
     if(['paid','review'].includes(order.state)){
@@ -369,7 +378,7 @@ async function orderList(root,kind,offset=0){
       panel.append(node('summary','Registrar devolución'));
       const {element,finish}=form(panel,'Registrar devolución',async values=>{
         await api('operations',{action:'refund',id:order.id,reference:values.reference,confirmed:values.confirmed==='on'});
-        await orderList(root,kind,offset);
+        await orderList(root,kind,offset,reference);
       });
       field(element,'reference','Referencia única');
       field(element,'confirmed',order.method==='balance'?'Confirmo la devolución al saldo':'Confirmo que la devolución ya se procesó en el proveedor',{type:'checkbox'});
@@ -378,7 +387,7 @@ async function orderList(root,kind,offset=0){
     }
     root.append(row);
   }
-  pager(root,offset,data.orders.length,next=>orderList(root,kind,next));
+  pager(root,offset,data.orders.length,next=>orderList(root,kind,next,reference));
 }
 function binancePayments(root){
   const payments=node('div');
