@@ -31,33 +31,48 @@ $('prefix').onchange=()=>{
 };
 async function profileAlerts(root,orderId){
   const {profiles}=await api('profile-alerts?order='+encodeURIComponent(orderId));
-  const labels={used:'Consulta usada',disabled:'Consulta deshabilitada',reading:'Consulta en curso'};
+  const labels={
+    available:'Consultar último aviso',
+    reading:'Consultando…',
+    used:'Botón deshabilitado',
+    disabled:'Botón deshabilitado'
+  };
   for(const {inventoryId,profile,state} of profiles){
     const container=node('section');
     const result=node('div');
-    const status=node('p',labels[state]||'');
+    const status=node('p',state==='used'?'Este perfil ya usó su intento.':'');
     status.setAttribute('role','status');
-    container.append(node('h4',profile));
-    const disabledButton=()=>{
-      const control=node('button','Consultar último aviso');
-      control.type='button';
-      control.disabled=true;
-      return control;
+    const consult=node('button');
+    consult.type='button';
+    consult.className='profile-alert-button';
+    const showState=current=>{
+      consult.dataset.alertState=current;
+      consult.textContent=labels[current];
+      consult.disabled=current!=='available';
+      consult.setAttribute('aria-busy',String(current==='reading'));
     };
-    if(state==='available'){
-      const consult=button('Consultar último aviso',async()=>{
+    showState(state);
+    consult.onclick=async()=>{
+      if(consult.disabled) return;
+      showState('reading');
+      status.textContent='';
+      let delivered=false;
+      try{
         const {message}=await api('profile-alerts',{action:'read',orderId,inventoryId});
         if(!message){
           status.textContent='No se encontró un aviso. Tu intento sigue disponible.';
           return;
         }
-        status.textContent=labels.used;
-        consult.replaceWith(disabledButton());
+        delivered=true;
+        status.textContent='Este perfil ya usó su intento.';
         result.replaceChildren(alertBody(message));
-      });
-      container.append(consult);
-    }else container.append(disabledButton());
-    container.append(status,result);
+      }catch(error){
+        status.textContent=error.message;
+      }finally{
+        showState(delivered?'used':'available');
+      }
+    };
+    container.append(node('h4',profile),consult,status,result);
     root.append(container);
   }
 }
