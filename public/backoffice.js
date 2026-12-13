@@ -1,4 +1,4 @@
-import {mailboxes} from './mailboxes.js?v=codigo';
+import {mailboxes,deviceAlerts} from './mailboxes.js?v=avisos-dispositivo-html';
 import {deliveryText} from './delivery.js';
 import {$,api,button,dashboard,date,field,form,money,node,pager,stateNames} from './ui.js';
 
@@ -404,6 +404,7 @@ dashboard('admin',{
   'Administrar clientes':customers,
   'Inventario':inventory,
   'Buzones':mailboxes,
+  'Avisos de nuevo dispositivo':deviceAlerts,
   'Historial de ventas':root=>orderList(root,'purchases'),
   'Saldos y recargas':root=>orderList(root,'topups'),
   'Métodos de pago':root=>renderSettings(root,'payments'),
