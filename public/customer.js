@@ -33,7 +33,7 @@ $('prefix').onchange=()=>{
 async function profileAlerts(root,orderId){
   const {profiles}=await api('profile-alerts?order='+encodeURIComponent(orderId));
   const labels={
-    available:'Consultar último aviso',
+    available:'Consultar Codigo de inicio de sesion',
     reading:'Consultando…',
     used:'Botón deshabilitado',
     disabled:'Botón deshabilitado'
@@ -41,7 +41,7 @@ async function profileAlerts(root,orderId){
   for(const {inventoryId,profile,state} of profiles){
     const container=node('section');
     const result=node('div');
-    const status=node('p',state==='used'?'Este perfil ya usó su intento.':'');
+    const status=node('p',state==='used'?'Este perfil ya usó su intento y recibio su codigo de inicio de sesion.':'');
     status.setAttribute('role','status');
     const consult=node('button');
     consult.type='button';
@@ -61,11 +61,11 @@ async function profileAlerts(root,orderId){
       try{
         const {message}=await api('profile-alerts',{action:'read',orderId,inventoryId});
         if(!message){
-          status.textContent='No se encontró un aviso. Tu intento sigue disponible.';
+          status.textContent='No se encontró resultado. Solicita en tu dispositivo el codigo de inicio de sesion.';
           return;
         }
         delivered=true;
-        status.textContent='Este perfil ya usó su intento.';
+        status.textContent='Este perfil ya usó su intento y recibio su codigo de inicio de sesion.';
         result.replaceChildren(alertBody(message));
       }catch(error){
         status.textContent=error.message;
