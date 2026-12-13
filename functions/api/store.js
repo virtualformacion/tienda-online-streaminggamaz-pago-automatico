@@ -115,8 +115,11 @@ export const onRequest = context => handle(context, async (request,env,db)=>{
     if(query.has('delivery')) return delivery(db,env,customer,query.get('delivery'));
     const offset=Math.max(0,Math.min(100000,Number.parseInt(query.get('offset'),10)||0));
     const filter=query.get('type')==='topups'?'AND product_id IS NULL':query.get('type')==='purchases'?'AND product_id IS NOT NULL':'';
-    const orders=await all(db,`SELECT id,name,quantity,currency,state,created,paid_at,deadline,CASE WHEN zeno_order=1 THEN 'zeno' WHEN binance_amount IS NOT NULL THEN 'binance' ELSE method END AS method,unit_amount,product_id
-      FROM orders WHERE customer_id=? ${filter} AND COALESCE(paid_at,created)>unixepoch()-(CASE WHEN product_id IS NULL THEN 90 ELSE 35 END)*86400 ORDER BY created DESC,id LIMIT 30 OFFSET ?`,customer.customer_id,offset);
+    const orders=await all(db,`SELECT id,name,quantity,currency,state,created,paid_at,deadline,CASE WHEN zeno_order=1 THEN 'zeno' WHEN binance_amount IS NOT NULL THEN 'binance' ELSE method END AS method,unit_amount,product_id,
+        (SELECT category FROM products WHERE id=orders.product_id) AS category,
+        EXISTS(SELECT 1 FROM bundle_lines WHERE bundle=orders.product_id) AS bundle
+      FROM orders WHERE customer_id=? ${filter}
+        AND (product_id IS NULL OR state<>'expired' OR deadline>unixepoch()-900) AND COALESCE(paid_at,created)>unixepoch()-(CASE WHEN product_id IS NULL THEN 90 ELSE 35 END)*86400 ORDER BY created DESC,id LIMIT 30 OFFSET ?`,customer.customer_id,offset);
     return json({balance:customer.balance,orders});
   }
   const input=await body(request);

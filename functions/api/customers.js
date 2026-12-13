@@ -1,4 +1,4 @@
-import {all,body,handle,json,one,requireThat,session,statement} from '../../lib/core.js';
+import {all,body,expire,handle,json,one,requireThat,session,statement} from '../../lib/core.js';
 import {hash,random,eq} from './auth.js';
 
 function details(input){
@@ -36,9 +36,14 @@ export const onRequest=context=>handle(context,async(request,env,db)=>{
   if(historyRequest||(request.method==='GET'&&customerId)){
     requireThat(typeof customerId==='string'&&customerId.length>0,'Identificador de cliente inválido');
     requireThat(await one(db,'SELECT 1 FROM customers WHERE id=? AND deleted=0',customerId),'Cliente no encontrado',404);
+    await expire(db);
     const [orders,services]=await Promise.all([
-      all(db,`SELECT id,name,quantity,state,currency,unit_amount,created,paid_at FROM orders
+      all(db,`SELECT id,name,quantity,state,currency,unit_amount,created,paid_at,
+        (SELECT category FROM products WHERE id=orders.product_id) AS category,
+        EXISTS(SELECT 1 FROM bundle_lines WHERE bundle=orders.product_id) AS bundle
+        FROM orders
         WHERE customer_id=? AND product_id IS NOT NULL AND coalesce(paid_at,created)>unixepoch()-35*86400
+          AND (state<>'expired' OR deadline>unixepoch()-900)
         ORDER BY coalesce(paid_at,created) DESC,id LIMIT 30 OFFSET ?`,customerId,offset),
       all(db,`SELECT o.id AS order_id,p.name AS product,pr.name AS profile,i.sold_at,i.expires_at
         FROM inventory i JOIN orders o ON o.id=i.order_id JOIN products p ON p.id=i.product_id
@@ -56,9 +61,10 @@ export const onRequest=context=>handle(context,async(request,env,db)=>{
         replace(replace(replace(replace(replace(replace(replace(lower(name),'á','a'),'é','e'),'í','i'),'ó','o'),'ú','u'),'ü','u'),'ñ','n'),
         'Á','a'),'É','e'),'Í','i'),'Ó','o'),'Ú','u'),'Ü','u'),'Ñ','n')`;
       filter=` AND (instr(${column},?)>0 OR instr(lower(email),?)>0
-        OR (?<>'' AND instr(replace(replace(phone,'+',''),' ',''),?)>0))`;
+        OR (?<>'' AND instr(replace(replace(phone,'+',''),' ',''),?)>0)
+        OR EXISTS (SELECT 1 FROM orders o WHERE o.id=? AND o.customer_id=customers.id AND o.product_id IS NOT NULL))`;
       const digits=/^[+\d(). -]+$/.test(search)?search.replace(/\D/g,''):'';
-      values=[search,search,digits,digits];
+      values=[search,search,digits,digits,search];
     }
     return json({customers:await all(db,`SELECT id,name,email,phone,blocked,created_at,balance FROM customers
       WHERE deleted=0 ${filter} ORDER BY created_at DESC,id LIMIT 30 OFFSET ?`,...values,offset)});
