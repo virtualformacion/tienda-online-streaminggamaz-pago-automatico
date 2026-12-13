@@ -162,7 +162,7 @@ export function deviceAlerts(root){
         progress.textContent='No hay buzones activos.';
         return;
       }
-      let matches=0,failed=0,unreadable=0;
+      let latest,failed=0,unreadable=0;
       for(const [index,mailbox] of active.entries()){
         if(!results.isConnected) return;
         progress.textContent=`Consultando buzón ${index+1} de ${active.length}…`;
@@ -170,20 +170,25 @@ export function deviceAlerts(root){
           const result=await api('mailboxes',{action:'deviceAlerts',id:mailbox.id});
           unreadable+=result.unreadable;
           for(const message of result.messages){
-            const card=node('section');
-            const received=message.date?new Date(message.date).toLocaleString('es-CO',{timeZone:'America/Bogota'}):'';
-            card.append(node('h3',message.subject),
-              node('p',[mailbox.email,message.from,received].filter(Boolean).join(' · ')),
-              alertBody(message));
-            results.append(card);
-            matches++;
+            const timestamp=message.receivedAt??Date.parse(message.date);
+            const receivedAt=Number.isFinite(timestamp)?timestamp:-Infinity;
+            if(!latest||receivedAt>latest.receivedAt) latest={message,email:mailbox.email,receivedAt};
           }
         }catch(error){
           failed++;
           results.append(node('p',mailbox.email+' · '+error.message));
         }
       }
-      const summary=[matches?`Mensajes encontrados: ${matches}.`:'No se encontraron mensajes en los buzones consultados.'];
+      if(latest){
+        const {message,email,receivedAt}=latest;
+        const card=node('section');
+        const received=Number.isFinite(receivedAt)?new Date(receivedAt).toLocaleString('es-CO',{timeZone:'America/Bogota'}):'';
+        card.append(node('h3',message.subject),
+          node('p',[email,message.from,received].filter(Boolean).join(' · ')),
+          alertBody(message));
+        results.prepend(card);
+      }
+      const summary=[latest?'Mostrando el aviso más reciente.':'No se encontraron mensajes en los buzones consultados.'];
       if(failed) summary.push(`Buzones que no se pudieron consultar: ${failed}.`);
       if(unreadable) summary.push(`Coincidencias que no se pudieron leer: ${unreadable}.`);
       progress.textContent=summary.join(' ');
@@ -192,5 +197,5 @@ export function deviceAlerts(root){
       throw error;
     }
   });
-  root.append(node('p','Busca «Un nuevo dispositivo está usando tu cuenta» entre los 10 correos más recientes de la carpeta configurada en cada buzón activo.'),search,progress,results);
+  root.append(node('p','Busca «Un nuevo dispositivo está usando tu cuenta» entre los 10 correos más recientes de la carpeta configurada en cada buzón activo y muestra solo la coincidencia más reciente.'),search,progress,results);
 }

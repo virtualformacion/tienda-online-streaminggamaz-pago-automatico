@@ -1,4 +1,4 @@
-import {mailboxes,deviceAlerts} from './mailboxes.js?v=avisos-dispositivo-html';
+import {mailboxes,deviceAlerts} from './mailboxes.js?v=aviso-mas-reciente';
 import {deliveryText} from './delivery.js';
 import {$,api,button,dashboard,date,field,form,money,node,pager,stateNames} from './ui.js';
 
