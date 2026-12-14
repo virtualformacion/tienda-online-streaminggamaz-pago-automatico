@@ -1,7 +1,8 @@
 import {all,body,expire,handle,json,requireThat,run,session,vault} from '../../lib/core.js';
 import {inventoryDetail,inventoryInput} from '../../lib/inventory.js';
 
-const listed="i.retired=0 AND (i.sold_at IS NULL OR i.sold_at>datetime('now','-35 days'))";
+const listed="(i.retired=0 OR i.renewal_due=1) AND (i.sold_at IS NULL OR i.sold_at>datetime('now','-35 days'))";
+const displayState="CASE WHEN i.renewal_due=1 THEN 'expired' ELSE i.state END AS state";
 
 async function rowsWithDates(db,product,offset,limit){
   return all(db,`WITH dates AS (
@@ -9,7 +10,7 @@ async function rowsWithDates(db,product,offset,limit){
       max(CASE WHEN action='inventory.edit' THEN created END) AS edited_at,max(id) AS last_change
     FROM audit WHERE action IN ('inventory.add','inventory.edit') GROUP BY subject
   )
-  SELECT i.id,i.product_id,i.account_id,i.profile_id,i.state,i.sold_at,i.expires_at,i.order_id,p.name AS product,
+  SELECT i.id,i.product_id,i.account_id,i.profile_id,${displayState},i.sold_at,i.expires_at,i.order_id,p.name AS product,
     a.service,a.encrypted_credentials,pr.name AS profile,c.name AS buyer,d.added_at,d.edited_at
   FROM inventory i JOIN products p ON p.id=i.product_id JOIN accounts a ON a.id=i.account_id
   LEFT JOIN profiles pr ON pr.id=i.profile_id LEFT JOIN customers c ON c.id=i.customer_id
@@ -52,10 +53,10 @@ export const onRequest=context=>handle(context,async(request,env,db)=>{
     const offset=Math.max(0,Math.min(100000,Number.parseInt(query.get('offset'),10)||0));
     if(query.has('productId')) return json(await inventoryPage(db,env,query.get('productId'),offset));
     const [inventory,products,counts]=await Promise.all([
-      all(db,`SELECT i.id,i.product_id,i.state,i.sold_at,i.expires_at,i.order_id,p.name AS product,a.service,pr.name AS profile,c.name AS buyer
+      all(db,`SELECT i.id,i.product_id,${displayState},i.sold_at,i.expires_at,i.order_id,p.name AS product,a.service,pr.name AS profile,c.name AS buyer
         FROM inventory i JOIN products p ON p.id=i.product_id JOIN accounts a ON a.id=i.account_id
         LEFT JOIN profiles pr ON pr.id=i.profile_id LEFT JOIN customers c ON c.id=i.customer_id
-        WHERE i.retired=0 AND (i.sold_at IS NULL OR i.sold_at>datetime('now','-35 days')) ORDER BY i.id LIMIT 30 OFFSET ?`,offset),
+        WHERE ${listed} ORDER BY i.id LIMIT 30 OFFSET ?`,offset),
       all(db,`SELECT p.id,p.name,p.kind,(SELECT count(*) FROM inventory i WHERE i.product_id=p.id AND ${listed}) AS listed
         FROM products p WHERE p.id NOT IN (SELECT bundle FROM bundle_lines) ORDER BY p.position,p.name`),
       all(db,`SELECT product_id,state,count(*) AS quantity FROM (

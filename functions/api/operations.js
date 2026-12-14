@@ -18,7 +18,10 @@ export const onRequest=context=>handle(context,async(request,env,db)=>{
         (i.state='sold' AND i.expires_at>datetime('now') AND ?='paid') AS active
         FROM inventory i JOIN products p ON p.id=i.product_id
         LEFT JOIN profiles pr ON pr.id=i.profile_id
-        WHERE i.order_id=? AND i.sold_at IS NOT NULL ORDER BY i.id`,sale.state,orderId);
+        WHERE i.order_id=? AND i.sold_at IS NOT NULL
+        UNION ALL
+        SELECT name,profile,expires_at,0 AS active FROM expired_sale_items WHERE order_id=?
+        ORDER BY expires_at`,sale.state,orderId,orderId);
       const delivery=sale.state==='paid' ? {
         message:sale.delivery,warranty:sale.warranty,items:await deliveredItems(db,env,orderId)
       } : null;
@@ -100,7 +103,7 @@ export const onRequest=context=>handle(context,async(request,env,db)=>{
         statement(db,`INSERT INTO refunds(order_id,reference) SELECT id,? FROM orders WHERE id=? AND (
           state='paid' OR (state='review' AND EXISTS(SELECT 1 FROM receipts WHERE order_id=orders.id AND (status IN ('APPROVED','VOIDED') OR (provider='zeno' AND gross>0))))
         )`,input.reference,input.id),
-        statement(db,"INSERT INTO audit(action,subject) SELECT 'refund.record',? WHERE changes()=1",input.id)
+        statement(db,"DELETE FROM orders WHERE id=? AND state='refunded' AND changes()=1",input.id)
       ]);
       requireThat(result.meta.changes,'Pedido no reembolsable',409);
     }catch{requireThat(false,'No se registró la devolución. Revisa el saldo o una referencia duplicada.',409)}

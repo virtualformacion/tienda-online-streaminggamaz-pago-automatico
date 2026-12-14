@@ -47,7 +47,7 @@ export const onRequest=context=>handle(context,async(request,env,db)=>{
     discount=excluded.discount,warranty=excluded.warranty,delivery=excluded.delivery,approved=excluded.approved
     WHERE products.kind=excluded.kind OR NOT EXISTS(SELECT 1 FROM inventory WHERE product_id=products.id
       UNION ALL SELECT 1 FROM bundle_lines WHERE bundle=products.id OR component=products.id)`,
-    b.id,b.name.trim(),b.category.trim(),b.kind,b.price,b.days,b.image,b.description,Number(b.active),b.position,b.discount,b.warranty,b.delivery,Number(b.approved));
+    b.id,b.name.trim(),b.category.trim(),b.kind,b.price,b.kind==='other'?b.days:28,b.image,b.description,Number(b.active),b.position,b.discount,b.warranty,b.delivery,Number(b.approved));
   if(b.components===undefined){
     const result=await save.run();
     requireThat(result.meta.changes,'El tipo ya está asociado a inventario o a un combo',409);
