@@ -298,8 +298,8 @@ async function manageProfileAlerts(root,orderId){
   const {profiles}=await api('profile-alerts?admin=1&order='+encodeURIComponent(orderId));
   if(!profiles.length) return;
   const panel=node('section');
-  panel.append(node('h4','Avisos por perfil de Netflix'));
-  for(const {inventoryId,profile,state} of profiles){
+  panel.append(node('h4','Avisos por perfil'));
+  for(const {inventoryId,profile,product,state} of profiles){
     const row=node('div');
     const status=node('p');
     let current=state;
@@ -310,7 +310,7 @@ async function manageProfileAlerts(root,orderId){
       update();
     });
     const update=()=>{
-      status.textContent=profile+' · '+labels[current];
+      status.textContent=[product,profile,labels[current]].filter(Boolean).join(' · ');
       control.textContent=canDisable()?'Deshabilitar consulta':'Habilitar un uso';
     };
     update();

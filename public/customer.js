@@ -1,6 +1,6 @@
 import {purchaseHistory} from './purchase-history.js';
 import {alertBody} from './mailboxes.js?v=perfil-netflix';
-import {deliveryText} from './delivery.js';
+import {codeConsultationLinks,deliveryText} from './delivery.js?v=portales-perfil';
 import {stockIndicator} from './store-visuals.js';
 import {addToCart,showCart} from './cart.js';
 import {$,api,binanceInstructions,button,dashboard,date,field,form,money,node,pager,paymentForm,stateNames} from './ui.js';
@@ -33,12 +33,12 @@ $('prefix').onchange=()=>{
 async function profileAlerts(root,orderId){
   const {profiles}=await api('profile-alerts?order='+encodeURIComponent(orderId));
   const labels={
-    available:'Consultar Codigo de inicio de sesion',
+    available:'Consultar último aviso',
     reading:'Consultando…',
     used:'Botón deshabilitado',
     disabled:'Botón deshabilitado'
   };
-  for(const {inventoryId,profile,state} of profiles){
+  for(const {inventoryId,profile,product,state} of profiles){
     const container=node('section');
     const result=node('div');
     const status=node('p',state==='used'?'Este perfil ya usó su intento y recibio su codigo de inicio de sesion.':'');
@@ -73,7 +73,7 @@ async function profileAlerts(root,orderId){
         showState(delivered?'used':'available');
       }
     };
-    container.append(node('h4',profile),consult,status,result);
+    container.append(node('h4',[product,profile].filter(Boolean).join(' · ')),consult,status,result);
     root.append(container);
   }
 }
@@ -102,14 +102,15 @@ async function orders(root,topups,offset=0){
         const text=deliveryText(result);
         details.replaceChildren(node('pre',text));
         let copyText=text;
-        if(result.items.length){
-          const url=$('code-consultation').href;
+        const links=codeConsultationLinks(result.items);
+        for(const {label,url} of links){
+          const title='Consulta de códigos'+(links.length>1?' ('+label+')':'')+': ';
           const link=node('a',url);
           link.href=url;
-          const consultation=node('p','Consulta de códigos: ');
+          const consultation=node('p',title);
           consultation.append(link);
           details.append(consultation);
-          copyText+='\nConsulta de códigos: '+url;
+          copyText+='\n'+title+url;
         }
         details.append(button('Copiar entrega',()=>navigator.clipboard.writeText(copyText)));
         await profileAlerts(details,order.id);
