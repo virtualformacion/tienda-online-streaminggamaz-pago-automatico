@@ -18,7 +18,15 @@ function showComponents(selected=[]){
   }
 }
 field('isBundle').onchange=()=>{components.hidden=!field('isBundle').checked;};
-function reset(){editing=null;f.reset();showComponents()}document.getElementById('cancel').onclick=reset;function render(){list.replaceChildren();for(const p of products){const row=document.createElement('div');row.className='item';const im=document.createElement('img');im.src=p.image;const t=document.createElement('span');t.textContent=p.name+' · '+p.price+' COP · '+(p.active?'Visible':'Oculto');row.append(im,t);for(const [name,fn] of [['Editar',()=>{editing=p.id;field('isBundle').checked=Boolean(bundleIds(p).length);showComponents(bundleIds(p));for(const k of ['name','category','kind','description','price','days','position','discount','warranty','delivery'])field(k).value=p[k];field('active').checked=!!p.active;field('approved').checked=!!p.approved;f.scrollIntoView()}],['Ocultar',async()=>{await api({action:'hide',id:p.id});await refresh()}],['Eliminar',async()=>{if(!confirm('¿Eliminar este servicio del catálogo?'))return;await api({action:'delete',id:p.id});await refresh();status.textContent='Servicio eliminado'}]]){const b=document.createElement('button');b.textContent=name;b.onclick=async()=>{try{await fn()}catch(e){status.textContent=e.message;status.scrollIntoView({block:'nearest'})}};row.append(b)}list.append(row)}}async function prepareImage(file){
+function showDuration(){
+  const streaming=field('kind').value!=='other';
+  const days=field('days');
+  days.readOnly=streaming;
+  if(streaming) days.value=28;
+}
+field('kind').addEventListener('change',showDuration);
+showDuration();
+function reset(){editing=null;f.reset();showDuration();showComponents()}document.getElementById('cancel').onclick=reset;function render(){list.replaceChildren();for(const p of products){const row=document.createElement('div');row.className='item';const im=document.createElement('img');im.src=p.image;const t=document.createElement('span');t.textContent=p.name+' · '+p.price+' COP · '+(p.active?'Visible':'Oculto');row.append(im,t);for(const [name,fn] of [['Editar',()=>{editing=p.id;field('isBundle').checked=Boolean(bundleIds(p).length);showComponents(bundleIds(p));for(const k of ['name','category','kind','description','price','days','position','discount','warranty','delivery'])field(k).value=p[k];showDuration();field('active').checked=!!p.active;field('approved').checked=!!p.approved;f.scrollIntoView()}],['Ocultar',async()=>{await api({action:'hide',id:p.id});await refresh()}],['Eliminar',async()=>{if(!confirm('¿Eliminar este servicio del catálogo?'))return;await api({action:'delete',id:p.id});await refresh();status.textContent='Servicio eliminado'}]]){const b=document.createElement('button');b.textContent=name;b.onclick=async()=>{try{await fn()}catch(e){status.textContent=e.message;status.scrollIntoView({block:'nearest'})}};row.append(b)}list.append(row)}}async function prepareImage(file){
   if(!['image/jpeg','image/png','image/webp'].includes(file.type)) throw Error('Selecciona una imagen JPG, PNG o WEBP.');
   if(file.size<=65000) return new Promise((resolve,reject)=>{
     const reader=new FileReader();

@@ -174,7 +174,7 @@ function inventoryForm(root,products,save,prior=null,record=null){
 }
 function inventoryRow(item,result,refresh){
     const row=node('section');
-    const items=[item.profile,{available:'Disponible',reserved:'Reservado',sold:'Vendido'}[item.state],item.buyer,item.order_id,item.sold_at,item.expires_at];
+    const items=[item.profile,{available:'Disponible',reserved:'Reservado',sold:'Vendido',expired:'Vencido'}[item.state],item.buyer,item.order_id,item.sold_at,item.expires_at];
     row.className='inventory-entry';
     row.append(node('h4',item.email||item.profile||item.product),node('p',items.filter(Boolean).join(' · ')));
     if(item.edited_at||item.added_at) row.append(node('small',(item.edited_at?'Editado: ':'Agregado: ')+date(item.edited_at||item.added_at))); else row.append(node('small','Fecha no registrada'));
