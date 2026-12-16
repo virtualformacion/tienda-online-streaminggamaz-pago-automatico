@@ -103,23 +103,40 @@
   }
 
   .catalog .product, .account-catalog .service-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr;
+    align-items: start;
+    gap: 6px;
     min-width: 0;
+    margin: 0;
+    padding: 8px;
     overflow-wrap: anywhere;
   }
 
-  .catalog .product > div {
-    padding: 8px;
-  }
-
-  .account-catalog .service-card {
+  .catalog .product > img, .account-catalog .service-card > img {
+    grid-row: 2;
     display: block;
-    margin: 0;
-    padding: 8px;
+    width: 100%;
+    aspect-ratio: 1;
+    object-fit: contain;
+    border-radius: 8px;
   }
 
-  .account-catalog .service-card img {
-    margin-block: 6px 8px;
-    aspect-ratio: 16/10;
+  .catalog .product > .stock-indicator, .account-catalog .service-card > .stock-indicator {
+    grid-row: 1;
+    position: static;
+    display: grid;
+    place-items: center;
+    max-width: none;
+    min-height: 34px;
+    padding: 3px 4px;
+    text-align: center;
+    overflow-wrap: normal;
+  }
+
+  .catalog .product > div {
+    padding: 0;
   }
 
   .account-catalog .service-card h3 {

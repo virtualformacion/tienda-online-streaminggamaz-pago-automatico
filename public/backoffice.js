@@ -100,6 +100,7 @@ function inventoryForm(root,products,save,prior=null,record=null){
     await save({
       action:prior?'edit':'add',id:prior?.id,productId:values.productId,service:values.service,
       email:values.email,password:values.password,code:values.code,profiles,authorized:values.authorized==='on',
+      reuseAccount:values.reuseAccount==='on',
       portalSubjectPreferences:portalToggle.checked?[...selectedSubjects]:null
     });
   });
@@ -112,8 +113,21 @@ function inventoryForm(root,products,save,prior=null,record=null){
     platform.required=custom;
   }
   field(element,'email','Correo',{type:'email',required:false,value:record?.email});
-  field(element,'password','Contraseña de la cuenta',{type:'password',required:false,value:record?.password,autocomplete:'off'});
-  field(element,'code','Código de producto',{required:false,value:record?.code,autocomplete:'off'});
+  const password=field(element,'password','Contraseña de la cuenta',{type:'password',required:false,value:record?.password,autocomplete:'off'});
+  const code=field(element,'code','Código de producto',{required:false,value:record?.code,autocomplete:'off'});
+  const reuse=!prior&&field(element,'reuseAccount','Usar los datos guardados de esta cuenta', {type:'checkbox',required:false});
+  function showAccountFields(){
+    if(!reuse) return;
+    const canReuse=productKind()==='profile';
+    reuse.parentElement.hidden=!canReuse;
+    reuse.disabled=!canReuse;
+    if(!canReuse) reuse.checked=false;
+    for(const input of [password,code]){
+      input.disabled=reuse.checked;
+      input.parentElement.hidden=reuse.checked;
+    }
+  }
+  if(reuse) reuse.onchange=showAccountFields;
   const profileFields=node('fieldset');
   profileFields.append(node('legend','Perfiles'));
   const profileRows=[];
@@ -141,8 +155,9 @@ function inventoryForm(root,products,save,prior=null,record=null){
   profileFields.append(addProfile);
   element.append(profileFields);
   for(const profile of record?.profiles?.length?record.profiles:[{}]) appendProfile(profile);
-  if(selection) selection.onchange=()=>{displayPlatform();showProfiles()};
+  if(selection) selection.onchange=()=>{displayPlatform();showProfiles();showAccountFields()};
   displayPlatform();
+  showAccountFields();
   const selectedSubjects=new Set(record?.portalSubjectPreferences||[]);
   const portalToggle=field(element,'portalPreferences','Configurar asuntos para el acceso al portal de códigos',{type:'checkbox',required:false});
   const subjectPicker=node('details');
