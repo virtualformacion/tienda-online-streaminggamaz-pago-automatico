@@ -35,7 +35,12 @@ export const onRequest=context=>handle(context,async(request,env,db)=>{
     const [settings,orders,totals,balances]=await Promise.all([
       one(db,'SELECT * FROM settings WHERE id=1'),
       all(db,`SELECT o.id,o.name,o.state,o.cop,o.currency,o.unit_amount,o.quantity,CASE WHEN o.zeno_order=1 THEN 'zeno' WHEN o.binance_amount IS NOT NULL THEN 'binance' ELSE o.method END AS method,o.binance_tx,o.binance_amount,o.created,o.product_id,c.name AS buyer,
-        (SELECT group_concat(r.tx||' · '||r.status||' · '||r.gross||' '||r.currency,' | ') FROM receipts r WHERE r.order_id=o.id) AS receipts
+        (SELECT group_concat(r.tx||' · '||r.status||' · '||
+          CASE WHEN r.currency='COP' THEN
+            replace(printf('%,d',r.gross/100),',','.')||
+            CASE WHEN r.gross%100=0 THEN '' ELSE printf(',%02d',r.gross%100) END
+          ELSE printf('%.2f',r.gross/100.0) END||' '||r.currency,' | ')
+          FROM receipts r WHERE r.order_id=o.id) AS receipts
         FROM orders o JOIN customers c ON c.id=o.customer_id WHERE coalesce(o.paid_at,o.created)>unixepoch()-(CASE WHEN o.product_id IS NULL THEN 90 ELSE 35 END)*86400 ${filter}
         ${reference?'AND o.id=?':''}
         ORDER BY o.created DESC,o.id LIMIT 30 OFFSET ?`,...(reference?[reference,offset]:[offset])),
