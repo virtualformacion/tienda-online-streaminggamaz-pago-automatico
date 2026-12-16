@@ -1,9 +1,9 @@
-import {purchaseHistory} from './purchase-history.js';
+import {purchaseHistory} from './purchase-history.js?v=movil';
 import {alertBody} from './mailboxes.js?v=perfil-netflix';
-import {codeConsultationLinks,deliveryText} from './delivery.js?v=portales-perfil';
+import {codeConsultationLinks,deliveryDetails,deliveryText} from './delivery.js?v=movil';
 import {stockIndicator} from './store-visuals.js';
 import {addToCart,showCart} from './cart.js';
-import {$,api,binanceInstructions,button,dashboard,date,field,form,money,node,pager,paymentForm,stateNames} from './ui.js';
+import {$,api,binanceInstructions,button,dashboard,date,field,form,money,node,pager,paymentForm,stateNames} from './ui.js?v=movil';
 
 const desiredProduct=new URL(location.href).searchParams.get('comprar');
 function showAuthForm(focus=false){
@@ -83,6 +83,7 @@ async function orders(root,topups,offset=0){
   if(topups&&!result.orders.length) root.append(node('p','Aún no tienes recargas.'));
   const render=order=>{
     const row=node('section');
+    if(!topups) row.className='purchase-order';
     row.append(node('h3',order.name),node('p',stateNames[order.state]+' · '+date(order.created)+' · '+money(order.unit_amount*order.quantity,order.currency)),node('small','Referencia '+order.id));
     if(order.state==='pending'&&order.method==='binance'){
       const detail=node('div');
@@ -97,10 +98,11 @@ async function orders(root,topups,offset=0){
     }));
     if(!topups&&order.state==='paid'){
       const details=node('div');
+      details.className='purchase-delivery';
       row.append(button('Ver entrega',async()=>{
         const result=await api('store?delivery='+order.id);
         const text=deliveryText(result);
-        details.replaceChildren(node('pre',text));
+        details.replaceChildren(node('h4','Datos de entrega'),deliveryDetails(result));
         let copyText=text;
         const links=codeConsultationLinks(result.items);
         for(const {label,url} of links){
@@ -153,6 +155,8 @@ const views={
     if(!available.length){root.append(node('p','Por ahora no hay servicios disponibles.'));return}
     const selected=available.find(p=>p.id===desiredProduct&&p.stock>0);
     const checkout=node('div');
+    const catalog=node('div');
+    catalog.className='account-catalog';
     for(const product of available){
       const entry=node('article');
       entry.className='service-card';
@@ -179,9 +183,9 @@ const views={
       add.disabled=!product.stock;
       summary.append(add);
       entry.append(stockIndicator(product.stock),image,summary);
-      root.append(entry);
+      catalog.append(entry);
     }
-    root.append(checkout);
+    root.append(catalog,checkout);
     if(selected) await paymentForm(checkout,region,selected);
   },
   'Carrito':showCart,

@@ -1,0 +1,147 @@
+.purchase-order, .purchase-delivery, .delivery-fields {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.delivery-card {
+  margin-block: 12px;
+  padding: 12px;
+  border-radius: 10px;
+  background: #172235;
+}
+
+.delivery-card h5 {
+  margin: 0 0 10px;
+  font-size: 1rem;
+}
+
+.delivery-details p, .delivery-fields dd {
+  white-space: pre-wrap;
+}
+
+.delivery-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 8px 14px;
+  margin: 0 0 12px;
+}
+
+.delivery-fields > div {
+  min-width: 0;
+  padding: 8px 0;
+  border-top: 1px solid #475569;
+}
+
+.delivery-fields dt {
+  color: #bfdbfe;
+  font-weight: 700;
+}
+
+.delivery-fields dd {
+  margin: 3px 0 0;
+  line-height: 1.45;
+}
+
+.customer-purchases > summary, .purchase-platform > summary {
+  font-weight: 700;
+  cursor: pointer;
+  padding-block: 8px;
+}
+
+@media (max-width: 650px) {
+  .layout > nav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .layout > nav > :is(a, button) {
+    margin: 0;
+    min-height: 44px;
+    overflow-wrap: anywhere;
+  }
+
+  .dashboard-view, #catalog-heading-panel {
+    padding: 12px;
+  }
+
+  #view {
+    overflow-wrap: anywhere;
+  }
+
+  .purchase-group, .customer-purchases .purchase-order {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .customer-purchases .purchase-order {
+    padding-block: 10px;
+    border-top: 1px solid #475569;
+  }
+
+  .purchase-order {
+    padding: 10px;
+  }
+
+  .purchase-delivery {
+    line-height: 1.45;
+  }
+
+  .delivery-card {
+    padding-inline: 8px;
+  }
+
+  .catalog, .account-catalog {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .catalog > p:only-child {
+    grid-column: 1 / -1;
+  }
+
+  .catalog .product, .account-catalog .service-card {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .catalog .product > div {
+    padding: 8px;
+  }
+
+  .account-catalog .service-card {
+    display: block;
+    margin: 0;
+    padding: 8px;
+  }
+
+  .account-catalog .service-card img {
+    margin-block: 6px 8px;
+    aspect-ratio: 16/10;
+  }
+
+  .account-catalog .service-card h3 {
+    font-size: 1rem;
+  }
+
+  .catalog .product button, .account-catalog .service-card button {
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 4px;
+    overflow-wrap: anywhere;
+  }
+
+  .account-catalog .service-price {
+    font-size: 1rem;
+  }
+
+  header.cart-bar {
+    overflow-wrap: anywhere;
+  }
+
+  header.cart-bar > div {
+    min-width: 0;
+  }
+}

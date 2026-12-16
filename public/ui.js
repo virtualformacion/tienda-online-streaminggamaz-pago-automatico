@@ -79,11 +79,38 @@ export async function dashboard(role,views,registration){
   const status=$('status'),content=$('content');
   const authEndpoint='auth?role='+role;
   let current;
-  async function select(name){
-    $('view').textContent=name;
+  const heading=$('view'),viewStatus=$('view-status');
+  let selection=0;
+  async function select(name,fromMenu=false){
+    const selected=++selection;
+    heading.textContent=name;
     content.replaceChildren();
     current=name;
-    await views[name](content);
+    const mobileNavigation=fromMenu&&matchMedia('(max-width: 650px)').matches;
+    viewStatus.hidden=!mobileNavigation;
+    let scrollPosition;
+    if(mobileNavigation){
+      viewStatus.textContent='Cargando…';
+      const stickyHeader=document.querySelector('header.cart-bar');
+      const offset=stickyHeader?.getBoundingClientRect().height||0;
+      heading.style.scrollMarginTop=(offset+12)+'px';
+      heading.focus({preventScroll:true});
+      heading.scrollIntoView({block:'start'});
+      scrollPosition=window.scrollY;
+    }
+    try{
+      await views[name](content);
+    }catch(error){
+      if(selected===selection&&mobileNavigation) viewStatus.textContent=error.message;
+      throw error;
+    }finally{
+      if(selected===selection&&mobileNavigation){
+        if(viewStatus.textContent==='Cargando…') viewStatus.hidden=true;
+        if(document.activeElement===heading&&window.scrollY===scrollPosition){
+          heading.scrollIntoView({block:'start'});
+        }
+      }
+    }
   }
   async function refresh(){
     let user;
@@ -113,7 +140,7 @@ export async function dashboard(role,views,registration){
   document.querySelectorAll('[data-view]').forEach(link=>{
     link.onclick=async event=>{
       event.preventDefault();
-      try{await select(link.dataset.view)}catch(error){status.textContent=error.message}
+      try{await select(link.dataset.view,true)}catch(error){status.textContent=error.message}
     };
   });
   try{await refresh()}catch(error){status.textContent=error.message}

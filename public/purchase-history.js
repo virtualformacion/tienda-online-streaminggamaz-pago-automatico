@@ -20,6 +20,7 @@ export function purchaseHistory(root,orders,render){
   for(const [title,list] of [['Compras pagadas',paid],['Pedidos vencidos',expired],['Otros pedidos',others]]){
     if(list===others&&!list.length) continue;
     const section=node('section');
+    section.className='purchase-group';
     section.append(node('h3',title));
     if(!list.length) section.append(node('p','No hay pedidos en esta sección.'));
     const groups=new Map();
@@ -30,6 +31,7 @@ export function purchaseHistory(root,orders,render){
     }
     for(const [label,items] of [...groups].sort(([a],[b])=>a.localeCompare(b,'es'))){
       const group=node('details');
+      group.className='purchase-platform';
       group.open=groups.size===1&&list!==expired;
       group.append(node('summary',label+' ('+items.length+')'));
       for(const order of items) group.append(render(order));

@@ -1,7 +1,7 @@
-import {purchaseHistory} from './purchase-history.js';
+import {purchaseHistory} from './purchase-history.js?v=movil';
 import {mailboxes,deviceAlerts} from './mailboxes.js?v=perfil-netflix';
-import {deliveryText} from './delivery.js';
-import {$,api,button,dashboard,date,field,form,money,node,pager,stateNames} from './ui.js';
+import {deliveryDetails,deliveryFields} from './delivery.js?v=movil';
+import {$,api,button,dashboard,date,field,form,money,node,pager,stateNames} from './ui.js?v=movil';
 
 async function customerActivity(root,id,offset=0){
   const {orders,services}=await api('customers',{action:'history',id,offset});
@@ -16,6 +16,7 @@ async function customerActivity(root,id,offset=0){
   }
   purchaseHistory(root,orders,order=>{
     const row=node('section');
+    row.className='purchase-order';
     row.append(node('h4',order.name),node('p',[order.quantity+' unidades',stateNames[order.state],
       money(order.unit_amount*order.quantity,order.currency),date(order.paid_at||order.created),order.id].join(' · ')));
     appendSaleDetail(row,order.id);
@@ -46,6 +47,7 @@ async function customers(root,offset=0,term=''){
     row.append(node('h3',customer.name),node('p',(customer.blocked?'Bloqueado':'Activo')+' · '+money(customer.balance*100,'COP')));
     const activity=node('details');
     const activityContent=node('div');
+    activity.className='customer-purchases';
     activity.append(node('summary','Ver compras y servicios activos'),activityContent);
     activity.ontoggle=async()=>{
       if(!activity.open) return;
@@ -321,6 +323,7 @@ async function manageProfileAlerts(root,orderId){
 }
 function appendSaleDetail(row,id,label='Ver detalle de venta'){
   const details=node('div');
+  details.className='purchase-delivery';
   const toggle=button(label,async()=>{
     if(details.childNodes.length){
       details.replaceChildren();
@@ -328,17 +331,18 @@ function appendSaleDetail(row,id,label='Ver detalle de venta'){
       return;
     }
     const {sale,items,delivery}=await api('operations?sale='+encodeURIComponent(id));
-    details.replaceChildren(node('p',['Contacto del comprador',sale.email,sale.phone].filter(Boolean).join(' · ')));
-    if(sale.paid_at) details.append(node('p','Pago confirmado · '+date(sale.paid_at)));
+    details.replaceChildren(node('h4','Contacto del comprador'),deliveryFields([
+      ['Correo',sale.email],['Teléfono',sale.phone],['Pago confirmado',sale.paid_at?date(sale.paid_at):null]
+    ]));
     for(const item of items){
-      details.append(node('p',[item.name,item.profile,item.active?'Activo':'Inactivo',
-        item.expires_at?'Vencimiento '+date(item.expires_at):null].filter(Boolean).join(' · ')));
+      details.append(deliveryFields([
+        ['Servicio',item.name],['Perfil',item.profile],['Estado',item.active?'Activo':'Inactivo'],
+        ['Vencimiento',item.expires_at?date(item.expires_at):null]
+      ]));
     }
     if(!items.length) details.append(node('p','Sin unidades entregadas registradas.'));
     if(delivery){
-      const content=node('pre',deliveryText(delivery));
-      content.style.whiteSpace='pre-wrap';
-      details.append(node('h4','Entrega al cliente'),content);
+      details.append(node('h4','Entrega al cliente'),deliveryDetails(delivery));
       await manageProfileAlerts(details,id);
     }
     toggle.textContent='Ocultar detalle de venta';
@@ -363,6 +367,7 @@ async function orderList(root,kind,offset=0,reference=''){
     row.append(node('h3',order.name),node('p',[order.buyer,date(order.created),stateNames[order.state],money(order.unit_amount*order.quantity,order.currency)].join(' · ')),
       node('small','Referencia '+order.id),node('p',order.receipts||''));
     if(kind==='purchases'){
+      row.className='purchase-order';
       appendSaleDetail(row,order.id);
     }
     if(order.method==='binance'&&order.state==='pending'&&order.binance_tx){
