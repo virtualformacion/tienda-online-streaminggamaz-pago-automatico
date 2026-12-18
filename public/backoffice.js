@@ -25,6 +25,24 @@ async function customerActivity(root,id,offset=0){
   pager(root,offset,Math.max(orders.length,services.length),next=>customerActivity(root,id,next));
 }
 
+const registrationDate=new Intl.DateTimeFormat('es-CO',{
+  day:'2-digit',month:'2-digit',year:'numeric',hour:'numeric',minute:'2-digit',timeZone:'America/Bogota'
+});
+const registrationAge=new Intl.RelativeTimeFormat('es-CO',{numeric:'always'});
+const registrationUnits=[
+  ['year',365*86400],['month',30*86400],['day',86400],['hour',3600],['minute',60]
+];
+
+function customerRegistration(createdAt,now){
+  // SQLite CURRENT_TIMESTAMP stores the registration time in UTC.
+  const timestamp=typeof createdAt==='string'?Date.parse(createdAt.replace(' ','T')+'Z'):NaN;
+  if(!Number.isFinite(timestamp)) return 'Registro: fecha no disponible';
+  const elapsed=Math.max(0,Math.floor((now-timestamp)/1000));
+  const age=registrationUnits.find(([,seconds])=>elapsed>=seconds);
+  const relative=age?registrationAge.format(-Math.floor(elapsed/age[1]),age[0]):'hace menos de un minuto';
+  return 'Registro: '+registrationDate.format(timestamp)+' (hora de Colombia) · '+relative;
+}
+
 async function customers(root,offset=0,term=''){
   const result=await api('customers?offset='+offset+'&q='+encodeURIComponent(term));
   root.replaceChildren();
@@ -42,9 +60,11 @@ async function customers(root,offset=0,term=''){
   }
   field(create.element,'password','Contraseña inicial',{type:'password',minLength:12,maxLength:128,autocomplete:'new-password'});
   create.finish();
+  const now=Date.now();
   for(const customer of result.customers){
     const row=node('section');
     row.append(node('h3',customer.name),node('p',(customer.blocked?'Bloqueado':'Activo')+' · '+money(customer.balance*100,'COP')));
+    row.append(node('p',customerRegistration(customer.created_at,now)));
     const activity=node('details');
     const activityContent=node('div');
     activity.className='customer-purchases';
