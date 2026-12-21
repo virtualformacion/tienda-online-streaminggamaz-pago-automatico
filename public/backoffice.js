@@ -3,6 +3,10 @@ import {mailboxes,deviceAlerts} from './mailboxes.js?v=perfil-netflix';
 import {deliveryDetails,deliveryFields} from './delivery.js?v=movil';
 import {$,api,button,dashboard,date,field,form,money,node,pager,stateNames} from './ui.js?v=movil';
 
+const saleDate=new Intl.DateTimeFormat('es-CO',{
+  day:'2-digit',month:'2-digit',year:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit',timeZone:'America/Bogota'
+});
+
 async function customerActivity(root,id,offset=0){
   const {orders,services}=await api('customers',{action:'history',id,offset});
   if(!Array.isArray(orders)||!Array.isArray(services)){
@@ -18,7 +22,8 @@ async function customerActivity(root,id,offset=0){
     const row=node('section');
     row.className='purchase-order';
     row.append(node('h4',order.name),node('p',[order.quantity+' unidades',stateNames[order.state],
-      money(order.unit_amount*order.quantity,order.currency),date(order.paid_at||order.created),order.id].join(' · ')));
+      money(order.unit_amount*order.quantity,order.currency),saleDate.format((order.paid_at||order.created)*1000),order.id].join(' · ')));
+    appendSaleRecord(row,order);
     appendSaleDetail(row,order.id);
     return row;
   });
@@ -384,25 +389,48 @@ function appendSaleDetail(row,id,label='Ver detalle de venta'){
   });
   row.append(toggle,details);
 }
-async function orderList(root,kind,offset=0,reference=''){
+function appendSaleRecord(row,order){
+  if(order.state!=='paid') return;
+  const status=node('p');
+  let recorded=Boolean(order.sale_recorded);
+  const toggle=button('',async()=>{
+    await api('operations',{action:'recordSale',id:order.id,recorded:!recorded});
+    recorded=!recorded;
+    render();
+  });
+  function render(){
+    row.dataset.saleRecord=recorded?'added':'pending';
+    status.textContent=recorded?'Agregada a mi base de datos':'Pendiente de registrar';
+    toggle.textContent=recorded?'Volver a pendiente':'Marcar como agregada';
+  }
+  status.className='sale-record-status';
+  status.setAttribute('role','status');
+  render();
+  row.append(status,toggle);
+}
+
+async function orderList(root,kind,offset=0,{reference='',day=''}={}){
   const query=new URLSearchParams({offset,type:kind});
   if(reference) query.set('reference',reference);
+  if(day) query.set('day',day);
   const data=await api('operations?'+query);
   root.replaceChildren();
   if(kind==='purchases'){
-    const search=form(root,'Buscar venta',values=>orderList(root,kind,0,values.reference.trim()));
+    const search=form(root,'Buscar venta',values=>orderList(root,kind,0,{reference:values.reference.trim(),day:values.day}));
     field(search.element,'reference','Referencia de compra',{value:reference,maxLength:80,required:false});
+    field(search.element,'day','Fecha de venta (hora de Colombia)',{type:'date',value:day,required:false});
     search.finish();
-    if(reference) root.append(button('Limpiar búsqueda',()=>orderList(root,kind)));
+    if(reference||day) root.append(button('Limpiar búsqueda',()=>orderList(root,kind)));
   }
   if(kind==='topups') root.append(node('p','Saldo total · '+money(data.balances.cop*100,'COP')));
-  if(!data.orders.length) root.append(node('p',reference?'No se encontró una venta con esa referencia.':'No hay movimientos en este período.'));
+  if(!data.orders.length) root.append(node('p',reference||day?'No se encontraron ventas con esos filtros.':'No hay movimientos en este período.'));
   for(const order of data.orders){
     const row=node('section');
-    row.append(node('h3',order.name),node('p',[order.buyer,date(order.created),stateNames[order.state],money(order.unit_amount*order.quantity,order.currency)].join(' · ')),
+    row.append(node('h3',order.name),node('p',[order.buyer,kind==='purchases'?saleDate.format((order.paid_at||order.created)*1000):date(order.created),stateNames[order.state],money(order.unit_amount*order.quantity,order.currency)].join(' · ')),
       node('small','Referencia '+order.id),node('p',order.receipts||''));
     if(kind==='purchases'){
       row.className='purchase-order';
+      appendSaleRecord(row,order);
       appendSaleDetail(row,order.id);
     }
     if(order.method==='binance'&&order.state==='pending'&&order.binance_tx){
@@ -410,7 +438,7 @@ async function orderList(root,kind,offset=0,reference=''){
         button('Confirmar abono Binance',async()=>{
           if(!confirm('¿Comprobaste que este identificador corresponde al pago de este cliente? GAMAZ también comprobará el abono en Binance.'))return;
           await api('operations',{action:'approveBinance',id:order.id,confirmed:true});
-          await orderList(root,kind,offset,reference);
+          await orderList(root,kind,offset,{reference,day});
         }));
     }
     if(['paid','review'].includes(order.state)){
@@ -418,7 +446,7 @@ async function orderList(root,kind,offset=0,reference=''){
       panel.append(node('summary','Registrar devolución'));
       const {element,finish}=form(panel,'Registrar devolución',async values=>{
         await api('operations',{action:'refund',id:order.id,reference:values.reference,confirmed:values.confirmed==='on'});
-        await orderList(root,kind,offset,reference);
+        await orderList(root,kind,offset,{reference,day});
       });
       field(element,'reference','Referencia única');
       field(element,'confirmed',order.method==='balance'?'Confirmo la devolución al saldo':'Confirmo que la devolución ya se procesó en el proveedor',{type:'checkbox'});
@@ -427,7 +455,7 @@ async function orderList(root,kind,offset=0,reference=''){
     }
     root.append(row);
   }
-  pager(root,offset,data.orders.length,next=>orderList(root,kind,next,reference));
+  pager(root,offset,data.orders.length,next=>orderList(root,kind,next,{reference,day}));
 }
 function binancePayments(root){
   const payments=node('div');
