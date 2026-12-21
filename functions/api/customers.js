@@ -39,6 +39,8 @@ export const onRequest=context=>handle(context,async(request,env,db)=>{
     await expire(db);
     const [orders,services]=await Promise.all([
       all(db,`SELECT id,name,quantity,state,currency,unit_amount,created,paid_at,
+        (SELECT action='sale.recorded' FROM audit WHERE subject=orders.id
+          AND action IN ('sale.recorded','sale.unrecorded') ORDER BY id DESC LIMIT 1) AS sale_recorded,
         (SELECT category FROM products WHERE id=orders.product_id) AS category,
         EXISTS(SELECT 1 FROM bundle_lines WHERE bundle=orders.product_id) AS bundle
         FROM orders

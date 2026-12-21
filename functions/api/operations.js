@@ -31,10 +31,15 @@ export const onRequest=context=>handle(context,async(request,env,db)=>{
     const offset=Math.max(0,Math.min(100000,Number.parseInt(query.get('offset'),10)||0));
     const type=query.get('type');
     const reference=type==='purchases'?(query.get('reference')||'').trim().toLowerCase():'';
+    const day=type==='purchases'?(query.get('day')||''):'';
+    const start=day?Date.parse(day+'T00:00:00-05:00')/1000:null;
+    requireThat(!day||(/^\d{4}-\d{2}-\d{2}$/.test(day)&&Number.isFinite(start)&&
+      new Date((start-18000)*1000).toISOString().slice(0,10)===day),'Fecha inválida');
     const filter=type==='topups'?'AND o.product_id IS NULL':type==='purchases'?'AND o.product_id IS NOT NULL':'';
     const [settings,orders,totals,balances]=await Promise.all([
       one(db,'SELECT * FROM settings WHERE id=1'),
-      all(db,`SELECT o.id,o.name,o.state,o.cop,o.currency,o.unit_amount,o.quantity,CASE WHEN o.zeno_order=1 THEN 'zeno' WHEN o.binance_amount IS NOT NULL THEN 'binance' ELSE o.method END AS method,o.binance_tx,o.binance_amount,o.created,o.product_id,c.name AS buyer,
+      all(db,`SELECT o.id,o.name,o.state,o.cop,o.currency,o.unit_amount,o.quantity,CASE WHEN o.zeno_order=1 THEN 'zeno' WHEN o.binance_amount IS NOT NULL THEN 'binance' ELSE o.method END AS method,o.binance_tx,o.binance_amount,o.created,o.paid_at,(SELECT action='sale.recorded' FROM audit WHERE subject=o.id
+          AND action IN ('sale.recorded','sale.unrecorded') ORDER BY id DESC LIMIT 1) AS sale_recorded,o.product_id,c.name AS buyer,
         (SELECT group_concat(r.tx||' · '||r.status||' · '||
           CASE WHEN r.currency='COP' THEN
             replace(printf('%,d',r.gross/100),',','.')||
@@ -43,13 +48,22 @@ export const onRequest=context=>handle(context,async(request,env,db)=>{
           FROM receipts r WHERE r.order_id=o.id) AS receipts
         FROM orders o JOIN customers c ON c.id=o.customer_id WHERE coalesce(o.paid_at,o.created)>unixepoch()-(CASE WHEN o.product_id IS NULL THEN 90 ELSE 35 END)*86400 ${filter}
         ${reference?'AND o.id=?':''}
-        ORDER BY o.created DESC,o.id LIMIT 30 OFFSET ?`,...(reference?[reference,offset]:[offset])),
+        ${day?'AND coalesce(o.paid_at,o.created)>=? AND coalesce(o.paid_at,o.created)<?':''}
+        ORDER BY o.created DESC,o.id LIMIT 30 OFFSET ?`,...(reference?[reference]:[]),...(day?[start,start+86400]:[]),offset),
       one(db,`SELECT count(*) AS quantity,coalesce(sum(cop),0) AS sales FROM orders WHERE state='paid' AND product_id IS NOT NULL`),
       one(db,'SELECT coalesce(sum(balance),0) AS cop FROM customers')
     ]);
     return json({settings,orders,totals,balances,wompiReady:Boolean(wompiReady(env)),zenoReady:zenoReady(env),binanceReady:Boolean(env.BINANCE_API_KEY&&env.BINANCE_API_SECRET&&env.BINANCE_RECEIVER_UID)});
   }
   const input=await body(request);
+  if(input.action==='recordSale'){
+    requireThat(typeof input.id==='string'&&typeof input.recorded==='boolean','Marca de venta inválida');
+    const result=await run(db,`INSERT INTO audit(action,subject)
+      SELECT ?,id FROM orders WHERE id=? AND state='paid' AND product_id IS NOT NULL`,
+      input.recorded?'sale.recorded':'sale.unrecorded',input.id);
+    requireThat(result.meta.changes,'Venta pagada no encontrada',404);
+    return json({ok:true});
+  }
   if(input.action==='approveBinance'){
     requireThat(input.confirmed===true,'Confirma que el abonante corresponde al cliente');
     const order=await one(db,`SELECT * FROM orders WHERE id=? AND binance_amount IS NOT NULL
