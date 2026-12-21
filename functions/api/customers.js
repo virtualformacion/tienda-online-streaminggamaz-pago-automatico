@@ -74,11 +74,22 @@ export const onRequest=context=>handle(context,async(request,env,db)=>{
   const b=input;
   const id=b.action==='create'?crypto.randomUUID():b.id;
   let change;
-  if(b.action==='create') change=statement(db,'INSERT INTO customers(id,name,email,phone,password_hash) VALUES(?,?,?,?,?)',id,...details(b),await password(b.password));
+  if(b.action==='create'){
+    const [name,email,phone]=details(b);
+    change=statement(db,`INSERT INTO customers(id,name,email,phone,password_hash)
+      SELECT ?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM customers WHERE deleted=0 AND phone=?)`,
+      id,name,email,phone,await password(b.password),phone);
+  }
   else{
     requireThat(typeof id==='string'&&await one(db,'SELECT 1 FROM customers WHERE id=? AND deleted=0',id),'Cliente no encontrado',404);
     switch(b.action){
-      case 'edit': change=statement(db,'UPDATE customers SET name=?,email=?,phone=? WHERE id=? AND deleted=0',...details(b),id);break;
+      case 'edit': {
+        const [name,email,phone]=details(b);
+        change=statement(db,`UPDATE customers SET name=?,email=?,phone=? WHERE id=? AND deleted=0
+          AND (phone=? OR NOT EXISTS(SELECT 1 FROM customers WHERE deleted=0 AND phone=? AND id<>?))`,
+          name,email,phone,id,phone,phone,id);
+        break;
+      }
       case 'block':
       case 'unblock': change=statement(db,'UPDATE customers SET blocked=? WHERE id=? AND deleted=0',Number(b.action==='block'),id);break;
       case 'reset': change=statement(db,'UPDATE customers SET password_hash=? WHERE id=? AND deleted=0',await password(b.password),id);break;
@@ -95,7 +106,8 @@ export const onRequest=context=>handle(context,async(request,env,db)=>{
     const changes=[change,statement(db,'INSERT INTO audit(action,subject) SELECT ?,? WHERE changes()=1','customer.'+b.action,id)];
     if(b.action!=='create') changes.push(statement(db,'DELETE FROM sessions WHERE customer_id=? AND changes()=1',id));
     const [result]=await db.batch(changes);
-    requireThat(result.meta.changes,'Resuelve saldo, pedidos abiertos y servicios vigentes antes de eliminar',409);
+    requireThat(result.meta.changes,b.action==='create'||b.action==='edit'?'El teléfono ya está registrado en otra cuenta.':
+      'Resuelve saldo, pedidos abiertos y servicios vigentes antes de eliminar',409);
   }catch(error){
     requireThat(false,error.status?error.message:'No se pudo guardar. Comprueba que el correo esté disponible.',409);
   }
