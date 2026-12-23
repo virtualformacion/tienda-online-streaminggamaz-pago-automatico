@@ -19,10 +19,8 @@ function showComponents(selected=[]){
 }
 field('isBundle').onchange=()=>{components.hidden=!field('isBundle').checked;};
 function showDuration(){
-  const streaming=field('kind').value!=='other';
-  const days=field('days');
-  days.readOnly=streaming;
-  if(streaming) days.value=28;
+  // La duración es editable para todos los tipos de servicio.
+  field('days').readOnly=false;
 }
 field('kind').addEventListener('change',showDuration);
 showDuration();
